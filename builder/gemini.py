@@ -37,7 +37,7 @@ def api_key() -> str:
     k = os.environ.get("GEMINI_API_KEY", "").strip()
     if not k and KEY_FILE.exists():
         k = KEY_FILE.read_text(encoding="utf-8").strip()
-    return k
+    return k if k.isascii() and k.isprintable() and len(k) >= 20 else ""   # 잘못 저장된 키는 없는 것으로
 
 
 def enabled() -> bool:
@@ -52,6 +52,12 @@ def _request(method: str, path: str, body: dict | None = None, timeout: float = 
             return json.load(r)
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:500]
+        if e.code == 400 and detail.lstrip().startswith("<"):
+            detail = "API 키 형식이 잘못되었습니다. set-gemini-key.bat 로 키를 다시 넣으세요."
+        elif "API_KEY_INVALID" in detail or "API key not valid" in detail:
+            detail = "API 키가 올바르지 않습니다 (지워졌거나 잘못 복사됨). set-gemini-key.bat 로 다시 넣으세요."
+        elif e.code == 403:
+            detail = "이 키로는 Gemini 를 쓸 수 없습니다 (키 제한 또는 권한). AI Studio 에서 새 키를 만들어 보세요. " + detail[:200]
         raise GeminiError(f"HTTP {e.code}: {detail}") from e
     except (urllib.error.URLError, OSError) as e:
         raise GeminiError(f"Gemini 에 연결할 수 없습니다 (인터넷 확인): {e}") from e

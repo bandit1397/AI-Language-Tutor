@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import sys
 import os
+import re
 import time
 import warnings
 from pathlib import Path
@@ -167,9 +168,25 @@ def cmd_ai(a) -> None:
     _run_ai(_pick_project(a.id))
 
 
-def cmd_gemini_key(a) -> None:
-    import getpass
+def _clean_key(s: str) -> str:
+    """붙여 넣은 글에서 키만: 제어 문자·공백·따옴표 제거"""
+    s = "".join(c for c in (s or "") if c.isprintable() and not c.isspace()).strip("'\"")
+    m = re.search(r"AIza[0-9A-Za-z_\-]{30,}", s)
+    return m.group(0) if m else s
 
+
+def _clipboard() -> str:
+    import subprocess
+
+    try:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+                           capture_output=True, text=True, encoding="utf-8", timeout=15)
+        return r.stdout or ""
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def cmd_gemini_key(a) -> None:
     from . import gemini
 
     f = gemini.KEY_FILE
@@ -185,11 +202,17 @@ def cmd_gemini_key(a) -> None:
             print(f"연결 실패: {e}")
         if not _ask("키를 새로 넣을까요? (y/N): ", "n").lower().startswith("y"):
             return
-    print("https://aistudio.google.com/apikey 에서 만든 키를 붙여 넣고 Enter (화면에 보이지 않습니다)")
-    k = getpass.getpass("API 키: ").strip()
+    print("1) https://aistudio.google.com/apikey 에서 키 옆의 복사 아이콘을 누릅니다.")
+    print("2) 여기서 그냥 Enter 를 누르면 복사해 둔 키를 가져옵니다. (직접 붙여 넣으려면 마우스 오른쪽 클릭 후 Enter)")
+    typed = input("API 키 (Enter = 복사한 키 사용): ")
+    k = _clean_key(typed) or _clean_key(_clipboard())
     if not k:
-        print("취소했습니다.")
+        print("키를 찾지 못했습니다. 키를 다시 복사한 뒤 이 창을 다시 실행하세요.")
         return
+    if not re.fullmatch(r"AIza[0-9A-Za-z_\-]{30,}", k):
+        print(f"Gemini API 키 모양이 아닙니다 (AIza 로 시작하는 39자 정도여야 함, 지금 {len(k)}자). 저장하지 않았습니다.")
+        return
+    print(f"키 확인: {k[:6]}…{k[-4:]} ({len(k)}자)")
     f.parent.mkdir(parents=True, exist_ok=True)
     f.write_text(k, encoding="utf-8")
     gemini.model.cache_clear()
