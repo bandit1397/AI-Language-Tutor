@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import os
 import time
 import warnings
 from pathlib import Path
@@ -85,9 +86,13 @@ def cmd_new(a) -> None:
     na = 0 if a.no_audio else proj.audio_missing()
     do_audio = na and (a.audio or (ask and _ask(
         f"\n음성 MP3를 만들까요? {na}문장, 약 {max(1, round(na * 5 / 60))}분 (Y/n): ", "y").lower().startswith("y")))
+    from . import gemini
+
     ni = 0 if a.no_ai else proj.ai_missing()
+    what = "Gemini 해석·문법 설명·읽기 검증" if gemini.enabled() else "AI 한국어 해석(로컬)"
+    mins = max(1, round(ni * (1 if gemini.enabled() else 25) / 60))
     do_ai = ni and (a.ai or (ask and _ask(
-        f"AI 한국어 해석을 만들까요? {ni}문장, 약 {max(1, round(ni * 25 / 60))}분 (Y/n): ", "y").lower().startswith("y")))
+        f"{what}을 만들까요? {ni}문장, 약 {mins}분 (Y/n): ", "y").lower().startswith("y")))
     if do_audio:
         _run_audio(proj, rebuild=not do_ai)
     if do_ai:
@@ -118,14 +123,25 @@ def cmd_audio(a) -> None:
 
 
 def _run_ai(proj) -> None:
+    from . import gemini
     from .ai import AIError
 
     n = proj.ai_missing()
     if n:
-        print(f"AI 한국어 해석: {n}문장 (문장당 15~25초. 창을 닫아도 다음에 다시 실행하면 이어서 합니다)")
+        if gemini.enabled():
+            try:
+                m = gemini.check()
+            except gemini.GeminiError as e:
+                print(f"Gemini 를 쓸 수 없어 로컬 AI 로 합니다: {e}")
+                os.environ["LT_AI"] = "local"
+                return _run_ai(proj)
+            print(f"Gemini({m.split('/')[-1]}) 해석·문법·읽기: {n}문장 (무료 등급 한도 때문에 천천히 보냅니다. 중간에 멈춰도 이어서 합니다)")
+            print("  ※ 교재 문장만 구글로 보냅니다. 무료 등급은 입력이 구글 서비스 개선에 쓰일 수 있습니다.")
+        else:
+            print(f"AI 한국어 해석: {n}문장 (문장당 15~25초. 창을 닫아도 다음에 다시 실행하면 이어서 합니다)")
         try:
             proj.run_ai(progress=_progress)
-        except AIError as e:
+        except (AIError, gemini.GeminiError) as e:
             print(f"\n{e}")
             return
         print()
@@ -149,6 +165,38 @@ def cmd_pack(a) -> None:
 
 def cmd_ai(a) -> None:
     _run_ai(_pick_project(a.id))
+
+
+def cmd_gemini_key(a) -> None:
+    import getpass
+
+    from . import gemini
+
+    f = gemini.KEY_FILE
+    if a.remove:
+        f.unlink(missing_ok=True)
+        print("저장한 Gemini 키를 지웠습니다. 이제 로컬 AI(Gemma)를 씁니다.")
+        return
+    if gemini.api_key():
+        print("저장된 키로 연결을 확인합니다...")
+        try:
+            print(f"연결 성공 · 모델 {gemini.check().split('/')[-1]}")
+        except gemini.GeminiError as e:
+            print(f"연결 실패: {e}")
+        if not _ask("키를 새로 넣을까요? (y/N): ", "n").lower().startswith("y"):
+            return
+    print("https://aistudio.google.com/apikey 에서 만든 키를 붙여 넣고 Enter (화면에 보이지 않습니다)")
+    k = getpass.getpass("API 키: ").strip()
+    if not k:
+        print("취소했습니다.")
+        return
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(k, encoding="utf-8")
+    gemini.model.cache_clear()
+    try:
+        print(f"저장했습니다 · 연결 성공 · 모델 {gemini.check().split('/')[-1]}")
+    except gemini.GeminiError as e:
+        print(f"저장했지만 연결에 실패했습니다: {e}")
 
 
 def cmd_ocr(a) -> None:
@@ -211,9 +259,12 @@ def main(argv=None) -> None:
     p = sub.add_parser("audio", help="문장 음성 MP3 만들고 학습팩 다시 만들기 (VOICEVOX / Kokoro)")
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=cmd_audio)
-    p = sub.add_parser("ai", help="AI 한국어 해석 만들고 학습팩 다시 만들기 (Ollama)")
+    p = sub.add_parser("ai", help="AI 해석(+Gemini 키가 있으면 문법 설명·읽기 검증) 만들고 학습팩 다시 만들기")
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=cmd_ai)
+    p = sub.add_parser("gemini-key", help="Gemini API 키 저장/확인/삭제 (D:\\LanguageTutor\\gemini_api_key.txt)")
+    p.add_argument("--remove", action="store_true", help="저장한 키 지우기")
+    p.set_defaults(fn=cmd_gemini_key)
     p = sub.add_parser("ocr", help="OCR 다시 하기")
     p.add_argument("id", nargs="?")
     p.add_argument("--force", action="store_true")

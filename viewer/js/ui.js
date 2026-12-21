@@ -216,7 +216,7 @@
       busy("문장 분석 중…");
       await nextFrame();
       state.analyses = pack.sentences.map((s) => {
-        const a = Object.assign(withPatterns(engine().analyze(s.text, s.yomi)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "", audio: s.audio || "" });
+        const a = Object.assign(withPatterns(engine().analyze(s.text, s.yomi)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "", audio: s.audio || "", grammar: s.grammar || [], ocr: s.ocr || [], ai: s.ai || "" });
         if (s.kind === "title") a.chunks = null; // 제목에는 문장 성분 표시를 하지 않음
         return a;
       });
@@ -345,15 +345,20 @@
       }
       const la = LANG_ATTR[settings.lang];
       const pats = a.patterns || [];
-      const nNotes = pats.length + a.notes.length;
+      const gram = a.grammar || [];
+      const nNotes = gram.length + pats.length + a.notes.length;
       const notes = nNotes
-        ? `<dl class="notes" hidden>${pats.map((p) => `<dt class="pat-dt"><span lang="${la}">${esc(p.p)}</span> <span class="lv">${esc(p.lv)}</span> — ${esc(p.ko)}</dt><dd>${esc(p.ex)} <span class="pat-src" lang="${la}">「${esc(p.text)}」</span></dd>`).join("")}
+        ? `<dl class="notes" hidden>${gram.map((g) => `<dt class="gem-dt"><span class="gem-tag">AI</span> <span lang="${la}">${esc(g.point)}</span></dt><dd>${esc(g.explain)}</dd>`).join("")}${pats.map((p) => `<dt class="pat-dt"><span lang="${la}">${esc(p.p)}</span> <span class="lv">${esc(p.lv)}</span> — ${esc(p.ko)}</dt><dd>${esc(p.ex)} <span class="pat-src" lang="${la}">「${esc(p.text)}」</span></dd>`).join("")}
             ${a.notes.map((n) => `<dt lang="${la}">${esc(n.title)}</dt><dd>${esc(n.body)}</dd>`).join("")}</dl>`
         : "";
       const chips = pats.length
         ? `<div class="pats">${pats.map((p) => `<button class="pat" data-s="${si}" title="${esc(p.ko)} · ${esc(p.ex)}"><span lang="${la}">${esc(p.p)}</span><small>${esc(p.lv)}</small></button>`).join("")}</div>`
         : "";
-      const ko = a.ko ? `<p class="ko-line" title="AI 해석 (집 PC 의 로컬 AI 가 만든 번역입니다. 틀릴 수 있어요)"><span class="ko-tag">해석</span>${esc(a.ko)}</p>` : "";
+      const who = a.ai === "gemini" ? "Gemini(구글 AI)" : "집 PC 의 로컬 AI";
+      const ko = a.ko ? `<p class="ko-line" title="AI 해석 (${who} 가 만든 번역입니다. 틀릴 수 있어요)"><span class="ko-tag">해석</span>${esc(a.ko)}</p>` : "";
+      const ocr = (a.ocr || []).length
+        ? `<p class="ocr-warn" title="Gemini 가 사진 글자 인식(OCR) 오류로 의심한 곳입니다. 원본 사진과 비교해 보세요">⚠ 인식 오류 의심: ${a.ocr.map((o) => `<span lang="${la}">${esc(o.wrong)} → <b>${esc(o.right)}</b></span>`).join(", ")}</p>`
+        : "";
       return `${head}<article class="sent${cont}${title}" data-s="${si}">
         <div class="sent-head">
           <span class="num">${si + 1}</span>
@@ -361,7 +366,7 @@
           ${nNotes ? `<button class="btn-notes" data-s="${si}">문법 노트 ${nNotes}</button>` : ""}
         </div>
         <div class="line" lang="${la}">${line}</div>
-        ${ko}${chips}
+        ${ko}${ocr}${chips}
         ${notes}
       </article>`;
     }).join("");

@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 > nul
-rem 이미 만든 학습팩에 AI 한국어 해석을 넣습니다 (Ollama 필요). 중간에 닫아도 다시 실행하면 이어서 합니다.
+rem 이미 만든 학습팩에 AI 해석을 넣습니다 (Gemini 키가 있으면 Gemini, 없으면 Ollama). 중간에 닫아도 다시 실행하면 이어서 합니다.
 set PYTHONUTF8=1
 set "PY=D:\LanguageTutor\venv\Scripts\python.exe"
 if not exist "%PY%" (

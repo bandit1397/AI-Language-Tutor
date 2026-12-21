@@ -276,10 +276,12 @@
       const k = LT.kataToHira(t.reading || "");
       const s = candidate(t, a, b, sentence, yomi.s);
       const u = candidate(t, a, b, sentence, yomi.u);
+      const g = candidate(t, a, b, sentence, yomi.g);   // Gemini (문맥을 보는 큰 AI) — 있으면 가장 믿는다
       let pick = k;
       if (s && (s === u || (s !== k && u !== k))) pick = s;      // Sudachi 가 UniDic 과 같거나, 셋 다 다름
       else if (u && u !== k && !s) pick = u;                     // Sudachi 후보가 없을 때만 UniDic 단독
       if (k && pick !== k && sameButRendaku(pick, k)) pick = k;  // 연탁은 kuromoji(문맥) 유지
+      if (g && g.length >= t.surface_form.length / 2) pick = g; // Gemini 읽기 (지나치게 짧은 답은 버림)
       if (pick && pick !== k) { t.reading = toKata(pick); fixed++; }
     }
     return fixed;

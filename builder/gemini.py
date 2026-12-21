@@ -1,0 +1,244 @@
+"""Gemini(구글) 클라우드 AI — 선택 사항. 집 PC에서 학습팩을 만들 때만 쓴다.
+
+API 키가 있으면(set-gemini-key.bat 로 저장, 또는 환경변수 GEMINI_API_KEY) 문장마다
+  ko      한국어 해석
+  grammar 이 문장의 문법 설명 1~3개 (한국어)
+  yomi    한자 단어의 읽기 (일본어) → viewer 읽기 다수결에서 가장 무게를 둔다
+  ocr     OCR 오류로 보이는 글자 (예: ベット → ペット)
+를 한 번에 만든다. 키가 없거나 실패하면 builder/ai.py 의 로컬 AI(Ollama)를 그대로 쓴다.
+
+무료 등급은 분당·하루 요청 수에 한도가 있다 → 문단 단위로 여러 문장을 묶어 보내고, 429 면 기다렸다 다시 한다.
+무료 등급에서는 입력 내용이 구글 서비스 개선에 쓰일 수 있다 → 교재 문장만 보낸다.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+import urllib.error
+import urllib.request
+from functools import lru_cache
+from pathlib import Path
+
+from .config import LT_HOME
+
+API = "https://generativelanguage.googleapis.com/v1beta"
+KEY_FILE = LT_HOME / "gemini_api_key.txt"   # 저장소 밖 (D:\LanguageTutor)
+BATCH = 12                                  # 한 번에 보내는 문장 수
+MIN_INTERVAL = 7.0                          # 요청 사이 최소 간격(초) — 무료 등급 분당 한도 여유
+
+
+class GeminiError(RuntimeError):
+    pass
+
+
+def api_key() -> str:
+    k = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not k and KEY_FILE.exists():
+        k = KEY_FILE.read_text(encoding="utf-8").strip()
+    return k
+
+
+def enabled() -> bool:
+    return bool(api_key()) and os.environ.get("LT_AI", "").lower() != "local"
+
+
+def _request(method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
+    req = urllib.request.Request(API + path, data=json.dumps(body).encode("utf-8") if body is not None else None,
+                                 method=method, headers={"Content-Type": "application/json", "x-goog-api-key": api_key()})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:500]
+        raise GeminiError(f"HTTP {e.code}: {detail}") from e
+    except (urllib.error.URLError, OSError) as e:
+        raise GeminiError(f"Gemini 에 연결할 수 없습니다 (인터넷 확인): {e}") from e
+
+
+@lru_cache(maxsize=1)
+def model() -> str:
+    """쓸 모델: LT_GEMINI_MODEL, 없으면 목록에서 가장 새 'flash' (정식판 우선)"""
+    m = os.environ.get("LT_GEMINI_MODEL", "").strip()
+    if m:
+        return m if m.startswith("models/") else "models/" + m
+    names = []
+    page = ""
+    for _ in range(5):
+        r = _request("GET", "/models?pageSize=200" + (f"&pageToken={page}" if page else ""))
+        names += [x["name"] for x in r.get("models", []) if "generateContent" in x.get("supportedGenerationMethods", [])]
+        page = r.get("nextPageToken", "")
+        if not page:
+            break
+    bad = re.compile(r"lite|image|tts|audio|live|embed|vision|thinking|exp|learnlm|robotics|computer|native")
+
+    def ver(n: str) -> tuple:
+        v = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
+        return ("preview" not in n, float(v.group(1)) if v else 0, "latest" not in n)
+
+    flash = [n for n in names if "flash" in n and not bad.search(n)]
+    if not flash:
+        flash = [n for n in names if "flash" in n]
+    if not flash:
+        raise GeminiError("쓸 수 있는 Gemini flash 모델을 찾지 못했습니다. LT_GEMINI_MODEL 로 지정하세요.")
+    return sorted(flash, key=ver)[-1]
+
+
+def check() -> str:
+    if not api_key():
+        raise GeminiError("Gemini API 키가 없습니다. set-gemini-key.bat 를 실행하세요.")
+    return model()
+
+
+LANG = {"ja": "Japanese", "zh": "Chinese"}
+
+
+def _schema(lang: str) -> dict:
+    item = {
+        "type": "OBJECT",
+        "properties": {
+            "n": {"type": "INTEGER"},
+            "ko": {"type": "STRING"},
+            "grammar": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+                "point": {"type": "STRING"}, "explain": {"type": "STRING"}}, "required": ["point", "explain"]}},
+            "ocr": {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+                "wrong": {"type": "STRING"}, "right": {"type": "STRING"}}, "required": ["wrong", "right"]}},
+        },
+        "required": ["n", "ko", "grammar", "ocr"],
+    }
+    if lang == "ja":
+        item["properties"]["yomi"] = {"type": "ARRAY", "items": {"type": "OBJECT", "properties": {
+            "word": {"type": "STRING"}, "kana": {"type": "STRING"}}, "required": ["word", "kana"]}}
+        item["required"].append("yomi")
+    return {"type": "OBJECT", "properties": {"items": {"type": "ARRAY", "items": item}}, "required": ["items"]}
+
+
+def _system(lang: str) -> str:
+    L = LANG[lang]
+    s = (f"You help a Korean adult study {L} from a textbook. The sentences were read by OCR from phone photos. "
+         "For EACH numbered sentence return one item with the same n:\n"
+         f"- ko: an accurate, natural Korean translation (plain written style ending in -다). Write proper nouns by their "
+         f"original pronunciation in Hangul, keep numbers and currency (円 → 엔, 元 → 위안). If the sentence is cut off, translate what is there.\n"
+         "- grammar: 1 to 3 grammar points a learner at JLPT N3-N1 / HSK 4-6 level should notice in THIS sentence "
+         "(set patterns, particles with special use, conjugations, idioms). point = the expression as written in the original "
+         f"{L} (e.g. ～につれて), explain = a short Korean explanation of its meaning and how it works in this sentence. "
+         "Do not explain trivial words.\n"
+         "- ocr: characters that look like OCR mistakes (e.g. ベット where ペット fits, 口 for ロ, wrong kanji). "
+         "Empty list if none. Never 'fix' correct text.\n")
+    if lang == "ja":
+        s += ("- yomi: the reading in hiragana of EVERY word that contains kanji, as used in this context "
+              "(word = exactly as written in the sentence, including okurigana; kana = hiragana reading of that exact string). "
+              "Use standard readings (日本 = にほん unless a name requires にっぽん). Do not include numbers written with digits.\n")
+    s += "Return JSON only."
+    return s
+
+
+_last = [0.0]
+
+
+def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
+    user = ""
+    if context:
+        user += f"(Previous sentence, for context only: {context})\n\n"
+    user += "\n".join(f"{i + 1}. {s}" for i, s in enumerate(sents))
+    body = {
+        "systemInstruction": {"parts": [{"text": _system(lang)}]},
+        "contents": [{"role": "user", "parts": [{"text": user}]}],
+        "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "responseSchema": _schema(lang)},
+    }
+    for attempt in range(6):
+        wait = MIN_INTERVAL - (time.time() - _last[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last[0] = time.time()
+        try:
+            r = _request("POST", f"/{model()}:generateContent", body)
+        except GeminiError as e:
+            msg = str(e)
+            if "HTTP 429" in msg or "HTTP 503" in msg or "HTTP 500" in msg:
+                if "PerDay" in msg or "per day" in msg.lower():
+                    raise GeminiError("Gemini 무료 등급의 오늘 사용 한도를 다 썼습니다. 내일 다시 실행하면 이어서 합니다.") from e
+                m = re.search(r'"retryDelay":\s*"(\d+)', msg)
+                time.sleep(int(m.group(1)) + 2 if m else 20 * (attempt + 1))
+                continue
+            raise
+        try:
+            text = "".join(p.get("text", "") for p in r["candidates"][0]["content"]["parts"])
+            items = json.loads(text)["items"]
+        except (KeyError, IndexError, ValueError):
+            time.sleep(3)
+            continue
+        got = {it.get("n"): it for it in items if isinstance(it, dict)}
+        if all(i + 1 in got for i in range(len(sents))):
+            return [got[i + 1] for i in range(len(sents))]
+        if len(sents) > 1:  # 개수가 안 맞으면 반씩
+            h = len(sents) // 2
+            return _generate(lang, sents[:h], context) + _generate(lang, sents[h:], sents[h - 1])
+    raise GeminiError("Gemini 응답을 받지 못했습니다 (여러 번 다시 시도함).")
+
+
+def _u16(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+KANJI = re.compile(r"[\u3400-\u9fff\uf900-\ufaff々〆]")
+HIRA = re.compile(r"^[\u3041-\u309fー]+$")
+
+
+def yomi_spans(text: str, yomi: list[dict]) -> list[list]:
+    """[{word, kana}] → [[시작, 끝, かな, ""]] (문장 앞에서부터 차례로 찾는다)"""
+    out, pos = [], 0
+    for y in yomi or []:
+        w, k = str(y.get("word", "")), str(y.get("kana", ""))
+        k = "".join(chr(ord(c) - 0x60) if "\u30a1" <= c <= "\u30f6" else c for c in k)
+        if not w or not KANJI.search(w) or not HIRA.match(k) or re.search(r"[0-9０-９]", w):
+            continue
+        at = text.find(w, pos)
+        if at < 0:
+            at = text.find(w)
+            if at < 0:
+                continue
+        else:
+            pos = at + len(w)
+        a = _u16(text[:at])
+        out.append([a, a + _u16(w), k, ""])
+    return out
+
+
+def analyze_sentences(sentences: list[dict], lang: str, cache: dict, save, progress) -> dict:
+    """cache: {key: {ko, grammar, yomi, ocr, model}}  — 없는 문장만 보낸다."""
+    from .ai import _worth, clean, key
+
+    todo = [s for s in sentences if key(s["text"]) not in cache and _worth(s["text"])]
+    if not todo:
+        return cache
+    m = check()
+    groups: list[list[dict]] = []
+    for s in todo:
+        if groups and groups[-1][-1]["para"] == s["para"] and len(groups[-1]) < BATCH \
+                and sentences.index(s) == sentences.index(groups[-1][-1]) + 1:
+            groups[-1].append(s)
+        else:
+            groups.append([s])
+    done, t0 = 0, time.time()
+    for g in groups:
+        i = sentences.index(g[0])
+        prev = sentences[i - 1]["text"] if i > 0 else ""
+        res = _generate(lang, [s["text"] for s in g], prev)
+        for s, r in zip(g, res):
+            cache[key(s["text"])] = {
+                "ko": clean(str(r.get("ko", ""))),
+                "grammar": [{"point": str(x.get("point", "")), "explain": str(x.get("explain", ""))}
+                            for x in r.get("grammar", []) if x.get("point")][:3],
+                "ocr": [{"wrong": str(x.get("wrong", "")), "right": str(x.get("right", ""))}
+                        for x in r.get("ocr", []) if x.get("wrong") and x.get("wrong") != x.get("right")
+                        and str(x.get("wrong")) in s["text"]][:3],
+                "yomi": yomi_spans(s["text"], r.get("yomi", [])) if lang == "ja" else [],
+                "model": m.split("/")[-1],
+            }
+        save(cache)
+        done += len(g)
+        per = (time.time() - t0) / done
+        progress(f"Gemini 분석 {done}/{len(todo)}문장 · 남은 시간 약 {per * (len(todo) - done) / 60:.0f}분")
+    return cache

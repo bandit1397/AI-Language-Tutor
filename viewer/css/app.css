@@ -216,3 +216,9 @@ button.link { border: none; background: none; color: #3b6fd8; padding: 0 4px; fo
 .fix-box { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
 .fix-box .fix-in { width: 9em; font-size: 15px; padding: 2px 6px; }
 .fix-box .fix-cand { font-size: 13px; padding: 1px 8px; }
+
+/* Gemini 문법 설명 · OCR 의심 */
+.gem-tag { display: inline-block; font-size: 11px; padding: 0 5px; border-radius: 4px; background: #e8f0fe; color: #1a56c4; font-weight: 600; }
+.notes .gem-dt { color: #1a56c4; }
+.ocr-warn { margin: 4px 0 0; font-size: 13px; color: #a15c00; }
+.ocr-warn b { color: #c03; }

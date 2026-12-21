@@ -187,11 +187,31 @@ class Project:
         return self.dir / "ai.json"
 
     def ai_cache(self) -> dict:
-        return (_read(self.ai_path) if self.ai_path.exists() else {}).get("ko", {})
+        """문장 → 한국어 해석. Gemini 결과가 있으면 그것을 우선한다."""
+        ko = dict((_read(self.ai_path) if self.ai_path.exists() else {}).get("ko", {}))
+        for k, g in self.gemini_cache().items():
+            if g.get("ko"):
+                ko[k] = g["ko"]
+        return ko
+
+    @property
+    def gemini_path(self) -> Path:
+        return self.dir / "gemini.json"
+
+    def gemini_cache(self) -> dict:
+        return (_read(self.gemini_path) if self.gemini_path.exists() else {}).get("items", {})
 
     def run_ai(self, progress: Callable[[str], None] = print) -> int:
-        from . import ai
+        """Gemini 키가 있으면 Gemini(해석+문법+읽기), 없으면 로컬 AI(해석만)"""
+        from . import ai, gemini
 
+        if gemini.enabled():
+            sents = self.sentences()
+            cache = self.gemini_cache()
+            before = len(cache)
+            gemini.analyze_sentences(sents, self.meta["lang"], cache,
+                                     lambda c: _write(self.gemini_path, {"items": c}), progress)
+            return len(cache) - before
         sents = self.sentences()
         cache = self.ai_cache()
         before = len(cache)
@@ -202,7 +222,9 @@ class Project:
     def ai_missing(self) -> int:
         from . import ai
 
-        cache = self.ai_cache()
+        from . import gemini
+
+        cache = self.gemini_cache() if gemini.enabled() else self.ai_cache()
         return sum(1 for s in self.sentences() if ai.key(s["text"]) not in cache and ai._worth(s["text"]))
 
     # ------------------------------------------------------------ 음성
@@ -232,16 +254,27 @@ class Project:
         from .ai import clean, key
 
         ko = self.ai_cache()
+        gem = self.gemini_cache()
         if meta["lang"] == "ja":
             from . import yomi
 
             if yomi.available():
-                progress("일본어 읽기 보정 (Sudachi)")
+                progress("일본어 읽기 보정 (Sudachi · UniDic)")
                 for s in sentences:
                     s["yomi"] = yomi.readings(s["text"])
         for s in sentences:
-            if key(s["text"]) in ko:
-                s["ko"] = clean(ko[key(s["text"])])
+            k = key(s["text"])
+            if k in ko:
+                s["ko"] = clean(ko[k])
+            g = gem.get(k)
+            if g:
+                if g.get("grammar"):
+                    s["grammar"] = g["grammar"]
+                if g.get("ocr"):
+                    s["ocr"] = g["ocr"]
+                if g.get("yomi") and meta["lang"] == "ja":
+                    s.setdefault("yomi", {})["g"] = g["yomi"]
+                s["ai"] = "gemini"
         # 이미 만들어 둔 음성 MP3 를 학습팩에 복사 (a/s0001.mp3)
         from . import tts
 

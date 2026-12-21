@@ -9,3 +9,6 @@ packs/
 *.pdf
 __pycache__/
 *.pyc
+
+# Gemini API 키 (혹시 저장소 안에 두더라도)
+gemini_api_key.txt
