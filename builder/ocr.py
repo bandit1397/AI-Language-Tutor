@@ -11,7 +11,9 @@
 """
 from __future__ import annotations
 
+import json
 import math
+import os
 import re
 import statistics
 from functools import lru_cache
@@ -26,6 +28,14 @@ HAN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
 SENT_END = re.compile(r"[。．.！？!?」』”)）]$")
 ASCII_END = re.compile(r"[A-Za-z0-9,;:]$")
 ASCII_START = re.compile(r"^[A-Za-z0-9]")
+PAGE_HEADER = re.compile(r"(^\d{1,4}\s+\S|\S\s+\d{1,4}$)")
+
+
+# 글자 영역 검출 설정. 실제 휴대폰 촬영본(책장이 휘고 줄 간격이 좁음)에서 기본값은
+# 이웃한 두 줄을 한 상자로 합치거나 흐린 줄을 버렸다 → 문턱을 낮추고 상자 확장을 줄인다.
+DET_PARAMS = {"Det.box_thresh": 0.3, "Det.unclip_ratio": 1.0, "Det.limit_side_len": 1280, "Det.limit_type": "max"}
+if os.environ.get("LT_DET_PARAMS"):  # 실험용
+    DET_PARAMS = json.loads(os.environ["LT_DET_PARAMS"])
 
 
 @lru_cache(maxsize=1)
@@ -38,6 +48,7 @@ def _engine():
         "Global.log_level": "error",
         "Det.model_type": ModelType.SMALL,
         "Rec.model_type": ModelType.SMALL,
+        **DET_PARAMS,
     })
 
 
@@ -131,6 +142,12 @@ def _lines(items: list[dict]) -> list[dict]:
     return sorted((_merge_line(r) for r in rows), key=lambda r: r["cy"])
 
 
+def _common_left(xs: list[float], href: float) -> float:
+    """가장 많은 줄이 모여 시작하는 왼쪽 위치 (들여쓴 첫 줄·내어쓴 번호 줄에 흔들리지 않게)"""
+    best = max(xs, key=lambda x: (sum(abs(y - x) < 0.4 * href for y in xs), -x))
+    return float(np.median([y for y in xs if abs(y - best) < 0.4 * href]))
+
+
 def _recover_missing(rows: list[dict], image: Image.Image, href: float, rot) -> list[dict]:
     """한 단 안에서 줄 간격이 갑자기 두 배인데 그 자리에 잉크가 있으면, OCR 이 놓친 줄 → 잘라서 다시 읽는다.
     (문단 사이 빈 줄은 잉크가 없으므로 건드리지 않는다)"""
@@ -201,15 +218,25 @@ def analyze_layout(boxes: list[dict], width: int, height: int, lang: str,
     href = statistics.median(long_h or [it["h"] for it in items])
 
     # 3) 종류 판정
+    def beside(it):  # 같은 줄에서 바로 옆에 붙은 다른 글상자가 있는가 (휜 줄이 두 조각 난 경우)
+        return any(o is not it and _overlap(it["y0"], it["y1"], o["y0"], o["y1"]) > 0.3 * min(it["h"], o["h"])
+                   and min(abs(o["x0"] - it["x1"]), abs(it["x0"] - o["x1"])) < 1.0 * href and len(o["text"]) >= 4
+                   for o in items)
+
     for it in items:
         t = it["text"]
-        small = it["h"] < 0.72 * href
+        w = it["x1"] - it["x0"]
+        small = it["h"] < (0.82 if not HAN.search(t) else 0.72) * href
         has_han = bool(HAN.search(t))
         if small and (not has_han or it["score"] < 0.6):
             it["kind"] = "ruby"  # 후리가나·병음·그 조각 (후리가나에는 한자가 없다)
-        elif (it["cy"] < height * 0.10 or it["cy"] > height * 0.90) and (len(t) <= 12 or DIGITS_ONLY.match(t)):
+        elif (it["cy"] < height * 0.10 or it["cy"] > height * 0.90) and (len(t) <= 12 or DIGITS_ONLY.match(t)) \
+                and not beside(it):
             it["kind"] = "edge"  # 머리글·쪽 번호
-        elif it["h"] > 1.18 * href and 2 <= len(t) <= 30 and has_han and not SENT_END.search(t):
+        elif it["cy"] < height * 0.22 and len(t) <= 30 and PAGE_HEADER.search(t) and not SENT_END.search(t):
+            it["kind"] = "edge"  # '第2部 分野別 日本事情 141' 처럼 쪽 번호가 붙은 머리글
+        elif it["h"] > 1.18 * href and 2 <= len(t) <= 30 and has_han and not SENT_END.search(t) \
+                and w / len(t) > 0.7 * it["h"]:  # 큰 글자: 글자 폭도 커야 함 (휜 줄은 상자만 높다)
             it["kind"] = "title"
         else:
             it["kind"] = "text"
@@ -225,6 +252,12 @@ def analyze_layout(boxes: list[dict], width: int, height: int, lang: str,
             ov = _overlap(it["y0"], it["y1"], bd["y0"], bd["y1"]) / max(1.0, min(it["h"], bd["h"]))
             if ov > best_ov:
                 best, best_ov = bd, ov
+        if best is None or best_ov < 0.5:
+            for bd in bands[-3:]:
+                for o in bd["items"]:
+                    ov = _overlap(it["y0"], it["y1"], o["y0"], o["y1"]) / max(1.0, min(it["h"], o["h"]))
+                    if ov >= 0.2 and min(abs(o["x0"] - it["x1"]), abs(it["x0"] - o["x1"])) < 0.8 * href:
+                        best, best_ov = bd, 1.0
         if best is not None and best_ov >= 0.5:
             best["items"].append(it)
             best["y0"], best["y1"] = min(best["y0"], it["y0"]), max(best["y1"], it["y1"])
@@ -298,11 +331,14 @@ def analyze_layout(boxes: list[dict], width: int, height: int, lang: str,
     prev_col_last = None
     for col in columns:
         texts = [r for r in col if r["kind"] == "text" and len(r["text"]) >= 6] or col
-        left = float(np.percentile([r["x0"] for r in texts], 15)) if len(texts) >= 3 else min(r["x0"] for r in col)
+        # 기준 왼쪽 끝 = 가장 흔한 줄 시작 위치 (내어쓰기 교재는 항목 첫 줄이 왼쪽으로 튀어나온다)
+        left = _common_left([r["x0"] for r in col if r["kind"] == "text"], href) if len(texts) >= 3 \
+            else min(r["x0"] for r in col)
         right = float(np.percentile([r["x1"] for r in texts], 85)) if len(texts) >= 3 else max(r["x1"] for r in col)
         prev = None
         for r in col:
             r["indent"] = r["kind"] == "text" and r["x0"] > left + 0.7 * href
+            outdent = r["kind"] == "text" and r["x0"] < left - 0.4 * href  # 25. 같은 항목 번호로 시작
             if prev is None:
                 # 단의 첫 줄: 같은 구역의 앞 단에서 문장이 이어지면 문단을 나누지 않는다
                 same_sec = prev_col_last is not None and prev_col_last["sec"] == r["sec"]
@@ -313,7 +349,7 @@ def analyze_layout(boxes: list[dict], width: int, height: int, lang: str,
             else:
                 prev_short = prev["x1"] < right - 1.5 * href
                 wide_gap = (r["y0"] - prev["y1"]) > max(1.6 * gap_ref, gap_ref + 0.8 * href)
-                br = r["indent"] or prev_short or wide_gap
+                br = r["indent"] or outdent or prev_short or wide_gap
             r["br"] = bool(br)
             prev = r
         if col:

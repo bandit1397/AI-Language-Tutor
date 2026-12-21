@@ -69,6 +69,33 @@ def _kata_run(chars: list[str], i: int) -> str:
 
 def fix_japanese(text: str, before: str = "", after: str = "") -> tuple[str, list]:
     """before/after: 같은 문단의 앞 줄 끝·다음 줄 첫머리 (줄 경계에 걸친 단어 '講座や才|ンライン' 용)."""
+    text, dups = _dedup_kana(text)
+    fixed, fixes = _fix_ctx(text, before, after)
+    return fixed, dups + fixes
+
+
+def _dedup_kana(text: str) -> tuple[str, list]:
+    """인식기가 한 글자를 히라가나·가타카나로 두 번 내놓은 것 ('あまりリ、' '取リり組み') → 히라가나 하나로.
+    가타카나 단어 안이면 건드리지 않는다."""
+    out, fixes, i = [], [], 0
+    while i < len(text):
+        c, d = text[i], text[i + 1] if i + 1 < len(text) else ""
+        if d and HIRA(c) != HIRA(d) and (HIRA(c) or HIRA(d)) and (KATA(c) or KATA(d)) \
+                and chr(ord(min(c, d)) + 0x60) == max(c, d):
+            prev = out[-1] if out else ""
+            nxt = text[i + 2] if i + 2 < len(text) else ""
+            if not (KATA(prev) or KATA(nxt)):
+                h = min(c, d)  # 히라가나 쪽
+                fixes.append((len(out), c + d, h))
+                out.append(h)
+                i += 2
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out), fixes
+
+
+def _fix_ctx(text: str, before: str, after: str) -> tuple[str, list]:
     if before or after:
         fixed, fixes = _fix(before + text + after)
         a, b = len(before), len(before) + len(text)
