@@ -81,14 +81,40 @@ def cmd_new(a) -> None:
     print(f"\n완료: {proj.meta['pages']}쪽, {time.time() - t0:.0f}초 · 작업 ID {proj.id}")
     if not a.no_review:
         serve(proj)
-    if a.no_ai:
-        return
-    n = proj.ai_missing()
-    if not n:
-        return
-    if a.ai or (not a.no_review and _ask(
-            f"\nAI 한국어 해석을 만들까요? {n}문장, 약 {max(1, round(n * 20 / 60))}분 (Y/n): ", "y").lower().startswith("y")):
+    ask = not a.no_review
+    na = 0 if a.no_audio else proj.audio_missing()
+    do_audio = na and (a.audio or (ask and _ask(
+        f"\n음성 MP3를 만들까요? {na}문장, 약 {max(1, round(na * 5 / 60))}분 (Y/n): ", "y").lower().startswith("y")))
+    ni = 0 if a.no_ai else proj.ai_missing()
+    do_ai = ni and (a.ai or (ask and _ask(
+        f"AI 한국어 해석을 만들까요? {ni}문장, 약 {max(1, round(ni * 25 / 60))}분 (Y/n): ", "y").lower().startswith("y")))
+    if do_audio:
+        _run_audio(proj, rebuild=not do_ai)
+    if do_ai:
         _run_ai(proj)
+
+
+def _run_audio(proj, rebuild: bool = True) -> None:
+    from .tts import TTSError
+
+    n = proj.audio_missing()
+    if n:
+        print(f"음성 MP3: {n}문장 (문장당 3~5초)")
+        try:
+            proj.run_audio(progress=_progress)
+        except TTSError as e:
+            print(f"\n{e}")
+            return
+        print()
+    else:
+        print("모든 문장에 음성이 이미 있습니다.")
+    if rebuild:
+        r = proj.build_pack(progress=_progress)
+        print(f"\n학습팩(음성 포함): {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+
+
+def cmd_audio(a) -> None:
+    _run_audio(_pick_project(a.id))
 
 
 def _run_ai(proj) -> None:
@@ -171,6 +197,8 @@ def main(argv=None) -> None:
     p.add_argument("--ocr", action="store_true", help="디지털 PDF 라도 PDF 글자 대신 OCR 사용")
     p.add_argument("--ai", action="store_true", help="묻지 않고 AI 한국어 해석까지 만들기")
     p.add_argument("--no-ai", action="store_true", help="AI 해석을 만들지 않기")
+    p.add_argument("--audio", action="store_true", help="묻지 않고 음성 MP3까지 만들기")
+    p.add_argument("--no-audio", action="store_true", help="음성을 만들지 않기")
     p.set_defaults(fn=cmd_new)
     p = sub.add_parser("review", help="검수 화면 열기")
     p.add_argument("id", nargs="?")
@@ -180,6 +208,9 @@ def main(argv=None) -> None:
     p = sub.add_parser("pack", help="학습팩 만들기")
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=cmd_pack)
+    p = sub.add_parser("audio", help="문장 음성 MP3 만들고 학습팩 다시 만들기 (VOICEVOX / Kokoro)")
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=cmd_audio)
     p = sub.add_parser("ai", help="AI 한국어 해석 만들고 학습팩 다시 만들기 (Ollama)")
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=cmd_ai)

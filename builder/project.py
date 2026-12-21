@@ -205,6 +205,17 @@ class Project:
         cache = self.ai_cache()
         return sum(1 for s in self.sentences() if ai.key(s["text"]) not in cache and ai._worth(s["text"]))
 
+    # ------------------------------------------------------------ 음성
+    def run_audio(self, progress: Callable[[str], None] = print) -> int:
+        from . import tts
+
+        return len(tts.make_audio(self.sentences(), self.meta["lang"], self.dir / "audio", progress=progress))
+
+    def audio_missing(self) -> int:
+        from . import tts
+
+        return tts.missing(self.sentences(), self.meta["lang"], self.dir / "audio")
+
     # ------------------------------------------------------------ 학습팩
     def build_pack(self, progress: Callable[[str], None] = print) -> dict:
         meta = self.meta
@@ -224,10 +235,23 @@ class Project:
         for s in sentences:
             if key(s["text"]) in ko:
                 s["ko"] = clean(ko[key(s["text"])])
+        # 이미 만들어 둔 음성 MP3 를 학습팩에 복사 (a/s0001.mp3)
+        from . import tts
+
+        voice = tts.voice_for(meta["lang"])
+        audio_n = 0
+        for s in sentences:
+            f = self.dir / "audio" / f"{tts.audio_key(s['text'], voice[1])}.mp3"
+            if f.exists():
+                (dest / "a").mkdir(exist_ok=True)
+                shutil.copyfile(f, dest / "a" / f"{s['id']}.mp3")
+                s["audio"] = f"a/{s['id']}.mp3"
+                audio_n += 1
         pack = {
             "format": PACK_FORMAT, "id": self.id, "title": meta["title"], "lang": meta["lang"],
             "created": meta["created"], "built": datetime.now().isoformat(timespec="seconds"),
             "pages": pages, "sentences": sentences,
+            "audio_credit": voice[2] if audio_n else "",
         }
         _write(dest / "pack.json", pack)
         (dest / "pack.js").write_text(

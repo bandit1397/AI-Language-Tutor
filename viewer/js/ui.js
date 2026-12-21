@@ -75,20 +75,77 @@
   }
 
   // ---------------------------------------------------------------- 음성
+  const packAudio = () => !!(state.pack && state.analyses.some((a) => a.audio));
   function updateVoice() {
     const el = $("#voice-status");
     const v = LT.speech.voiceFor(settings.lang);
     const name = settings.lang === "ja" ? "일본어" : "중국어";
-    if (v) {
+    if (packAudio()) {
+      el.className = "voice ok";
+      el.textContent = `음성: 학습팩 MP3 — ${state.pack.audio_credit || ""}`;
+    } else if (v) {
       el.className = "voice ok";
       el.textContent = `음성: ${v.name}${v.localService ? "" : " (인터넷 음성)"}`;
     } else {
       el.className = "voice no";
-      el.textContent = `이 PC에 ${name} 음성이 없어 듣기를 쓸 수 없습니다 (학습팩 MP3는 4단계)`;
+      el.textContent = `이 PC에 ${name} 음성이 없어 듣기를 쓸 수 없습니다 (음성 MP3가 들어 있는 학습팩은 들을 수 있습니다)`;
     }
-    document.querySelectorAll(".btn-play").forEach((b) => (b.disabled = !v));
+    document.querySelectorAll(".btn-play").forEach((b) => (b.disabled = !v && !state.analyses[+b.dataset.s]?.audio));
+    $("#btn-play-all").hidden = !packAudio() && !v;
   }
   LT.speech.listeners.push(updateVoice);
+
+  // 학습팩 MP3 재생 (사무실 PC처럼 음성이 없는 곳에서도 들린다)
+  const player = new Audio();
+  let playerEnd = null;
+  player.addEventListener("ended", () => { const f = playerEnd; playerEnd = null; f && f(); });
+  player.addEventListener("error", () => { const f = playerEnd; playerEnd = null; f && f(); });
+  function stopAll() {
+    playerEnd = null;
+    player.pause();
+    LT.speech.stop();
+  }
+  function speakSentence(si, onend) {
+    const a = state.analyses[si];
+    if (a && a.audio && state.pack) {
+      stopAll();
+      player.src = `packs/${state.pack.id}/${a.audio}`;
+      player.playbackRate = settings.rate;
+      playerEnd = onend || null;
+      player.play().catch(() => { playerEnd = null; onend && onend(); });
+      return;
+    }
+    speak(a.text, onend);
+  }
+
+  // 전체 듣기: 고른 문장(없으면 처음)부터 차례로, 문장마다 반복 횟수만큼
+  const playAll = { on: false };
+  function startPlayAll() {
+    if (playAll.on) return stopPlayAll();
+    playAll.on = true;
+    $("#btn-play-all").textContent = "■ 멈추기";
+    const reps = +$("#opt-repeat").value || 1;
+    let si = state.sel ? state.sel.s : 0, k = 0;
+    const step = () => {
+      if (!playAll.on || si >= state.analyses.length) return stopPlayAll();
+      const art = document.querySelector(`.sent[data-s="${si}"]`);
+      document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
+      art?.classList.add("playing");
+      if (k === 0) art?.scrollIntoView({ block: "center", behavior: "smooth" });
+      speakSentence(si, () => {
+        art?.classList.remove("playing");
+        if (++k >= reps) { k = 0; si++; }
+        setTimeout(step, k > 0 ? 1200 : 600); // 반복 사이에는 따라 말할 틈
+      });
+    };
+    step();
+  }
+  function stopPlayAll() {
+    playAll.on = false;
+    stopAll();
+    $("#btn-play-all").textContent = "▶ 전체 듣기";
+    document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
+  }
 
   function speak(text, onend) {
     return LT.speech.speak(text, settings.lang, settings.rate, (ev) => {
@@ -159,7 +216,7 @@
       busy("문장 분석 중…");
       await nextFrame();
       state.analyses = pack.sentences.map((s) => {
-        const a = Object.assign(withPatterns(engine().analyze(s.text)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "" });
+        const a = Object.assign(withPatterns(engine().analyze(s.text)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "", audio: s.audio || "" });
         if (s.kind === "title") a.chunks = null; // 제목에는 문장 성분 표시를 하지 않음
         return a;
       });
@@ -259,7 +316,7 @@
       return `${head}<article class="sent${cont}${title}" data-s="${si}">
         <div class="sent-head">
           <span class="num">${si + 1}</span>
-          <button class="btn-play" data-s="${si}" ${hasVoice ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
+          <button class="btn-play" data-s="${si}" ${hasVoice || a.audio ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
           ${nNotes ? `<button class="btn-notes" data-s="${si}">문법 노트 ${nNotes}</button>` : ""}
         </div>
         <div class="line" lang="${la}">${line}</div>
@@ -267,6 +324,7 @@
         ${notes}
       </article>`;
     }).join("");
+    updateVoice();
   }
 
   // ---------------------------------------------------------------- 단어 상세
@@ -281,7 +339,7 @@
     const hasVoice = !!LT.speech.voiceFor(lang);
     let html = `<div class="word" lang="${LANG_ATTR[lang]}">${rubyHTML(t.ruby)}</div>
       <div class="row">
-        <button class="btn-play-word" ${hasVoice ? "" : "disabled"}>▶ 발음</button>
+        <button class="btn-play-word" ${hasVoice ? "" : "disabled"} title="${hasVoice ? "" : "단어 발음은 이 PC에 음성이 있어야 합니다. 문장 ▶ 듣기를 쓰세요"}">▶ 발음</button>
         <button class="btn-add" ${inVocab(lang, t.base) ? "disabled" : ""}>${inVocab(lang, t.base) ? "단어장에 있음" : "＋ 단어장"}</button>
       </div>
       <dl class="meta">`;
@@ -521,7 +579,7 @@
         const art = play.closest(".sent");
         document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
         art.classList.add("playing");
-        speak(state.analyses[+play.dataset.s].text, () => art.classList.remove("playing"));
+        speakSentence(+play.dataset.s, () => art.classList.remove("playing"));
         return;
       }
       const kl = e.target.closest(".ko-line");
@@ -534,7 +592,8 @@
       if (ph) togglePhoto(ph.dataset.photo);
     });
     $("#library").addEventListener("click", (e) => { const c = e.target.closest("[data-pack]"); if (c) openPack(c.dataset.pack); });
-    $("#btn-close-pack").addEventListener("click", () => closePack());
+    $("#btn-close-pack").addEventListener("click", () => { stopPlayAll(); closePack(); });
+    $("#btn-play-all").addEventListener("click", startPlayAll);
     $("#btn-photos").addEventListener("click", (e) => {
       const open = e.target.dataset.open !== "1";
       e.target.dataset.open = open ? "1" : "0";

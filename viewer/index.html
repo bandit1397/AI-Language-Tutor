@@ -35,6 +35,8 @@
     <div class="pack-bar" id="pack-bar" hidden>
       <div><b id="pack-title"></b> <span class="hint" id="pack-info"></span></div>
       <div class="row">
+        <button id="btn-play-all" hidden title="고른 문장(없으면 처음)부터 차례로 읽어 줍니다">▶ 전체 듣기</button>
+        <label title="문장마다 몇 번 들을지 (섀도잉 연습)">반복 <select id="opt-repeat"><option>1</option><option>2</option><option>3</option></select>회</label>
         <button id="btn-photos">원본 사진 모두 펼치기</button>
         <button id="btn-close-pack">학습팩 닫기</button>
       </div>
@@ -97,6 +99,7 @@
       <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 간격 반복으로 외웁니다.</li>
       <li><b>읽기 가리기(연습)</b>를 켜면 후리가나·병음을 가리고 스스로 읽어 본 뒤 확인할 수 있습니다.</li>
       <li>학습팩에는 문장마다 <b>해석</b>(집 PC의 AI가 만든 한국어 번역)이 들어 있습니다. <b>한국어 해석</b>을 끄면 흐리게 가려지고, 누르면 보입니다. AI 번역이라 고유명사·숫자가 틀릴 수 있습니다.</li>
+      <li>음성 MP3가 들어 있는 학습팩은 이 PC에 음성이 없어도 <b>▶ 듣기</b>와 <b>▶ 전체 듣기</b>가 됩니다. <b>반복</b>을 2~3회로 하면 문장마다 되풀이해 따라 말하기(섀도잉) 연습을 할 수 있습니다. 속도는 <b>말하기 속도</b>로 조절합니다.</li>
       <li>문장 아래 보라색 단추는 문장에 나온 <b>문형</b>(～につれて, 虽然…但是… 등)입니다. 누르면 뜻과 설명이 나옵니다.</li>
     </ol>
     <h3>문장 구조 색 (일본어)</h3>
@@ -122,6 +125,9 @@
       <li>Unihan Database — © Unicode, Inc., Unicode License</li>
       <li>한자 훈음·한자어 — libhangul hanja.txt, © Choe Hwanjin, BSD</li>
       <li>kuromoji.js (IPADIC) — Apache License 2.0 · pinyin-pro — MIT</li>
+      <li>학습팩 음성(일본어) — VOICEVOX:女声1 / 男声1 (VOICEVOX Nemo), VOICEVOX 음성 모델 이용약관에 따라 표기</li>
+      <li>학습팩 음성(중국어) — Kokoro-82M v1.1-zh (hexgrad), Apache License 2.0</li>
+      <li>한국어 해석 — 집 PC의 로컬 AI (Gemma 3 4B, Gemma Terms of Use) 가 만든 참고용 번역</li>
     </ul>
   </section>
 </main>

@@ -17,7 +17,7 @@ export async function launch({ port = 9333, width = 1500, height = 1000 } = {}) 
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "lt-chrome-"));
   const proc = spawn(CHROME, [
     "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`,
-    "--no-first-run", "--disable-extensions", `--window-size=${width},${height}`, "about:blank",
+    "--no-first-run", "--autoplay-policy=no-user-gesture-required", "--mute-audio", "--disable-extensions", `--window-size=${width},${height}`, "about:blank",
   ], { stdio: "ignore" });
 
   let targets;

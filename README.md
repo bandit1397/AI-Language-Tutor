@@ -15,7 +15,7 @@
 - [x] **1단계 — 학습 화면(viewer)**: 문장 입력 → 후리가나/병음(성조 색·성조 변화), 단어 사전, 한자 정보(한국 훈음 포함), 일본어 문장 구조(문절·성분), 문법 노트, 단어장, 간격 반복 복습
 - [x] **2단계 — 학습팩 생성기(builder)**: 휴대폰 촬영 PDF/사진 → OCR(PP-OCRv6) → 검수 화면 → 학습팩(원본 사진 포함)
 - [x] **3단계 — 한국어 해석·문형 설명**: 로컬 AI(Ollama + Gemma 3 4B) 문장별 한국어 해석(집 PC에서 미리 생성), 문형 사전(일본어 JLPT 160여 개·중국어 HSK 60여 개) 자동 표시
-- [ ] 4단계 — 고품질 음성 MP3 (VOICEVOX / MeloTTS) — 사무실 PC에 일본어·중국어 음성이 없으므로 필수
+- [x] **4단계 — 문장 음성 MP3**: 일본어 VOICEVOX(Nemo 女声1), 중국어 Kokoro-82M v1.1-zh (모두 오프라인·무료). 사무실 PC에 음성이 없어도 문장 듣기·전체 듣기·반복(섀도잉)
 - [ ] 5단계 — FSRS 복습, 받아쓰기·빈칸 시험, 획순, 섀도잉 녹음
 
 ## 집 PC에서 만들기
@@ -45,6 +45,24 @@ D:\LanguageTutor\venv\Scripts\python.exe -m pip install -r builder\requirements.
 OCR 모델(PP-OCRv6 small, 일본어·중국어 공용)은 처음 실행할 때 `D:\LanguageTutor\models` 로 내려받습니다.
 다른 위치를 쓰려면 환경변수 `LT_HOME` 을 지정하세요.
 
+### 음성 엔진 설치 (4단계, 한 번만, 약 2.2GB)
+
+```bat
+:: 일본어 — VOICEVOX Core (https://github.com/VOICEVOX/voicevox_core/releases)
+mkdir D:\LanguageTutor\voicevox & cd /d D:\LanguageTutor\voicevox
+gh release download 0.17.1 -R VOICEVOX/voicevox_core -p download-windows-x64.exe -p "voicevox_core-0.17.1-cp310-abi3-win_amd64.whl"
+download-windows-x64.exe --only onnxruntime models dict -o core      :: 이용약관 동의(y)
+D:\LanguageTutor\venv\Scripts\python.exe -m pip install voicevox_core-0.17.1-cp310-abi3-win_amd64.whl
+
+:: 중국어 — Kokoro v1.1-zh (https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.1)
+mkdir D:\LanguageTutor\kokoro & cd /d D:\LanguageTutor\kokoro
+gh release download model-files-v1.1 -R thewh1teagle/kokoro-onnx -p kokoro-v1.1-zh.onnx -p voices-v1.1-zh.bin
+curl -L -o config.json https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh/resolve/main/config.json
+```
+
+VOICEVOX 음성은 무료지만 **"VOICEVOX:캐릭터명" 표기가 필요**합니다. 학습 화면 상단과 도움말에 자동으로 표시됩니다.
+목소리는 기본 여성(`LT_VOICE=f`), 남성은 환경변수 `LT_VOICE=m` (일본어 男声1, 중국어 zm_009).
+
 ## 교재로 학습팩 만들기 (집 PC)
 
 1. 휴대폰 스캔 앱(Microsoft Lens, vFlat, 기본 카메라의 문서 스캔 등)으로 교재를 찍어 **PDF** 로 저장합니다.
@@ -62,7 +80,8 @@ OCR 모델(PP-OCRv6 small, 일본어·중국어 공용)은 처음 실행할 때 
 - **놓친 줄 복구**: 줄 간격이 갑자기 벌어진 곳에 글자가 있으면 다시 읽습니다 (검수 화면에 주황색으로 표시).
 - **디지털 PDF**(스캔이 아닌 PDF)는 OCR 없이 PDF 안의 글자를 그대로 씁니다. 강제로 OCR 하려면 `--ocr`.
 
-5. 검수를 마치면 창에서 **AI 한국어 해석을 만들까요?** 라고 묻습니다. `Enter` 를 누르면 문장마다 한국어 해석을 만들어 학습팩에 넣습니다.
+5. 검수를 마치면 창에서 **음성 MP3를 만들까요?**, **AI 한국어 해석을 만들까요?** 를 차례로 묻습니다. `Enter` 를 누르면 만들어 학습팩에 넣습니다.
+   - 음성: 문장당 3~5초 (20쪽 약 20~30분, 약 15MB). 나중에 하려면 `make-audio.bat`.
    - 이 PC(4코어·8GB)에서 문장당 약 20~30초, 20쪽(약 300문장)이면 1.5~2시간 → 자기 전에 돌려 두세요.
    - 중간에 창을 닫아도 `ai-translate.bat` 을 실행하면 이어서 합니다. 검수에서 문장을 고치면 그 문장만 다시 번역합니다.
 
