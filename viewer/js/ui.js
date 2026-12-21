@@ -1,0 +1,453 @@
+// 화면: 읽기 / 단어 정보 / 단어장 / 복습
+"use strict";
+(function (LT) {
+  const $ = (s) => document.querySelector(s);
+  const esc = LT.esc;
+  const LANG_ATTR = { ja: "ja", zh: "zh-CN" };
+
+  const SAMPLES = {
+    ja: "日本語を勉強することは楽しいです。毎朝、電車の中で新聞を読みながら、知らない言葉を調べています。先生に教えてもらった文法は、もう忘れてしまいました。",
+    zh: "我们一起去北京大学学习汉语。虽然汉语的声调很难，但是我越来越喜欢说中文了。你把这本书看完了吗？",
+  };
+
+  const settings = Object.assign(
+    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, size: 24, rate: 0.9 },
+    LT.store.get("settings", {})
+  );
+  const saveSettings = () => LT.store.set("settings", settings);
+  const state = { analyses: [], sel: null };
+
+  const engine = () => (settings.lang === "ja" ? LT.ja : LT.zh);
+
+  // ---------------------------------------------------------------- 로딩 표시
+  function busy(msg) {
+    $("#loading").hidden = !msg;
+    if (msg) $("#loading-msg").textContent = msg;
+  }
+  const nextFrame = () => new Promise((r) => setTimeout(r, 30));
+
+  // ---------------------------------------------------------------- 언어·탭 전환
+  function applySettings() {
+    document.querySelectorAll("#lang-switch button").forEach((b) => b.classList.toggle("on", b.dataset.lang === settings.lang));
+    document.querySelectorAll("#view-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.view === settings.view));
+    document.querySelectorAll(".view").forEach((v) => (v.hidden = v.id !== "view-" + settings.view));
+    const root = $("#view-read");
+    root.classList.toggle("no-reading", !settings.reading);
+    root.classList.toggle("practice", settings.practice);
+    root.classList.toggle("tone-on", settings.tone);
+    root.classList.toggle("no-structure", !settings.structure);
+    document.documentElement.style.setProperty("--fs", settings.size + "px");
+    $("#opt-reading").checked = settings.reading;
+    $("#opt-practice").checked = settings.practice;
+    $("#opt-tone").checked = settings.tone;
+    $("#opt-structure").checked = settings.structure;
+    $("#opt-size").value = settings.size;
+    $("#opt-rate").value = settings.rate;
+    $("#rate-out").textContent = settings.rate.toFixed(1) + "배";
+    $("#lbl-reading").textContent = settings.lang === "ja" ? "후리가나" : "병음";
+    $("#wrap-tone").hidden = settings.lang !== "zh";
+    $("#wrap-structure").hidden = settings.lang !== "ja";
+    $("#input").setAttribute("lang", LANG_ATTR[settings.lang]);
+    updateVoice();
+    updateCounts();
+  }
+
+  async function switchLang(lang) {
+    if (settings.lang === lang) return;
+    LT.store.set("text." + settings.lang, $("#input").value);
+    settings.lang = lang;
+    saveSettings();
+    $("#input").value = LT.store.get("text." + lang, "");
+    state.analyses = [];
+    state.sel = null;
+    renderSentences();
+    renderDetail();
+    applySettings();
+    if (settings.view === "vocab") renderVocab();
+    if (settings.view === "quiz") renderQuiz();
+    if ($("#input").value.trim()) analyzeInput();
+  }
+
+  // ---------------------------------------------------------------- 음성
+  function updateVoice() {
+    const el = $("#voice-status");
+    const v = LT.speech.voiceFor(settings.lang);
+    const name = settings.lang === "ja" ? "일본어" : "중국어";
+    if (v) {
+      el.className = "voice ok";
+      el.textContent = `음성: ${v.name}${v.localService ? "" : " (인터넷 음성)"}`;
+    } else {
+      el.className = "voice no";
+      el.textContent = `이 PC에 ${name} 음성이 없어 듣기를 쓸 수 없습니다 (학습팩 MP3는 4단계)`;
+    }
+    document.querySelectorAll(".btn-play").forEach((b) => (b.disabled = !v));
+  }
+  LT.speech.listeners.push(updateVoice);
+
+  function speak(text, onend) {
+    return LT.speech.speak(text, settings.lang, settings.rate, (ev) => {
+      // 인터넷 음성(Google)은 오프라인에서 실패한다
+      if (ev && ev.type === "error" && ev.error !== "interrupted" && ev.error !== "canceled") {
+        const el = $("#voice-status");
+        el.className = "voice no";
+        el.textContent = "음성 재생 실패 — 인터넷 음성은 오프라인에서 쓸 수 없습니다";
+      }
+      onend && onend();
+    });
+  }
+
+  // ---------------------------------------------------------------- 분석
+  async function analyzeInput() {
+    const text = $("#input").value.trim();
+    LT.store.set("text." + settings.lang, $("#input").value);
+    if (!text) { state.analyses = []; renderSentences(); return; }
+    try {
+      busy("사전 준비 중…");
+      await nextFrame();
+      await engine().load((m) => busy(m));
+      busy("문장 분석 중…");
+      await nextFrame();
+      state.analyses = LT.splitSentences(text).map((s) => engine().analyze(s));
+      state.sel = null;
+      renderSentences();
+      renderDetail();
+    } catch (e) {
+      console.error(e);
+      $("#sentences").innerHTML = `<p class="error">오류: ${esc(e.message || e)}</p>`;
+    } finally {
+      busy(null);
+    }
+  }
+
+  // ---------------------------------------------------------------- 본문 렌더링
+  function rubyHTML(ruby) {
+    return ruby.map((r) => {
+      const tc = r.tone != null ? ` class="t${r.tone % 5}"` : "";
+      return r.r ? `<ruby${tc}>${esc(r.t)}<rt>${esc(r.r)}</rt></ruby>` : `<span${tc}>${esc(r.t)}</span>`;
+    }).join("");
+  }
+  function tokHTML(t, si, ti) {
+    const cls = "tok" + (t.clickable ? "" : " plain");
+    const attrs = t.clickable ? ` data-s="${si}" data-t="${ti}" tabindex="0"` : "";
+    return `<span class="${cls}"${attrs}>${rubyHTML(t.ruby)}</span>`;
+  }
+
+  function renderSentences() {
+    const box = $("#sentences");
+    if (!state.analyses.length) {
+      box.innerHTML = `<p class="empty">위에 본문을 넣고 <b>분석하기</b>를 누르세요.</p>`;
+      return;
+    }
+    const hasVoice = !!LT.speech.voiceFor(settings.lang);
+    box.innerHTML = state.analyses.map((a, si) => {
+      let line;
+      if (a.chunks) {
+        line = a.chunks.map((c) => {
+          const inner = a.tokens.slice(c.from, c.to + 1).map((t, k) => tokHTML(t, si, c.from + k)).join("");
+          if (!c.role) return `<span class="chunk role-none">${inner}</span>`;
+          return `<span class="chunk role-${c.role.key}" title="${esc(c.role.note || "")}">${inner}<span class="role-label">${esc(c.role.label)}</span></span>`;
+        }).join("");
+      } else {
+        line = a.tokens.map((t, ti) => tokHTML(t, si, ti)).join("");
+      }
+      const notes = a.notes.length
+        ? `<dl class="notes" hidden>${a.notes.map((n) => `<dt lang="${LANG_ATTR[settings.lang]}">${esc(n.title)}</dt><dd>${esc(n.body)}</dd>`).join("")}</dl>`
+        : "";
+      return `<article class="sent" data-s="${si}">
+        <div class="sent-head">
+          <span class="num">${si + 1}</span>
+          <button class="btn-play" data-s="${si}" ${hasVoice ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
+          ${a.notes.length ? `<button class="btn-notes" data-s="${si}">문법 노트 ${a.notes.length}</button>` : ""}
+        </div>
+        <div class="line" lang="${LANG_ATTR[settings.lang]}">${line}</div>
+        ${notes}
+      </article>`;
+    }).join("");
+  }
+
+  // ---------------------------------------------------------------- 단어 상세
+  function renderDetail() {
+    const box = $("#detail");
+    const sel = state.sel;
+    if (!sel) { box.innerHTML = `<p class="empty">단어를 누르면 읽기·뜻·한자 정보가 여기에 나옵니다.</p>`; return; }
+    const a = state.analyses[sel.s];
+    const t = a.tokens[sel.t];
+    const lang = settings.lang;
+    const entries = engine().lookup(t);
+    const hasVoice = !!LT.speech.voiceFor(lang);
+    let html = `<div class="word" lang="${LANG_ATTR[lang]}">${rubyHTML(t.ruby)}</div>
+      <div class="row">
+        <button class="btn-play-word" ${hasVoice ? "" : "disabled"}>▶ 발음</button>
+        <button class="btn-add" ${inVocab(lang, t.base) ? "disabled" : ""}>${inVocab(lang, t.base) ? "단어장에 있음" : "＋ 단어장"}</button>
+      </div>
+      <dl class="meta">`;
+    if (lang === "ja") {
+      html += `<dt>읽기</dt><dd lang="ja">${esc(t.reading || "-")}</dd>
+        <dt>품사</dt><dd>${esc(t.posKo)}</dd>`;
+      if (t.base !== t.surface) html += `<dt>기본형</dt><dd lang="ja">${esc(t.base)}</dd>`;
+      if (t.conj) html += `<dt>활용</dt><dd>${esc(t.conj)}</dd>`;
+    } else {
+      const dictPy = entries[0]?.pinyin;
+      html += `<dt>병음</dt><dd>${t.ruby.filter((r) => r.r).map((r) => `<span class="t${r.tone % 5}">${esc(r.r)}</span>`).join(" ")}</dd>`;
+      if (dictPy && dictPy.replace(/\s/g, "").toLowerCase() !== t.reading.replace(/\s/g, "").toLowerCase())
+        html += `<dt>사전 성조</dt><dd>${esc(dictPy)} <span class="pos">(문장에서는 성조 변화·다음자 때문에 다르게 읽음)</span></dd>`;
+    }
+    html += `</dl>`;
+
+    const ko = LT.han.koreanWord(t.base) || (t.base !== t.surface ? LT.han.koreanWord(t.surface) : null);
+    if (ko) html += `<div class="ko-word">한국 한자어: <b>${esc(ko.reading)}</b> <span lang="zh-CN">(${esc(ko.form)})</span>
+      <span class="pos">— 같은 한자어라도 한국어와 뜻이 다를 수 있음</span></div>`;
+
+    html += `<h4>사전 ${lang === "ja" ? "(JMdict · 영어 뜻)" : "(CC-CEDICT · 영어 뜻)"}</h4>`;
+    if (!entries.length) html += `<p class="empty">사전에 없는 단어입니다.</p>`;
+    for (const e of entries) {
+      if (lang === "ja") {
+        html += `<div class="entry"><div class="head" lang="ja">${esc(e.forms.join("・") || e.readings[0])}
+          ${e.forms.length ? `【${esc(e.readings.join("・"))}】` : ""} ${e.common ? `<span class="badge">상용</span>` : ""}</div>
+          <ol>${e.senses.slice(0, 6).map((s) => `<li><span class="pos">${esc(s.pos)}</span> ${esc(s.gloss)}</li>`).join("")}</ol></div>`;
+      } else {
+        const py = e.pinyin.split(" ").map((p, i) => `<span class="t${e.tones[i] % 5}">${esc(p)}</span>`).join(" ");
+        html += `<div class="entry"><div class="head"><span lang="zh-CN">${esc(e.simp)}${e.trad !== e.simp ? ` [${esc(e.trad)}]` : ""}</span> ${py}
+          ${e.proper ? `<span class="badge gray">고유명사</span>` : ""}</div>
+          <ol>${e.gloss.split("; ").slice(0, 8).map((g) => `<li>${esc(g)}</li>`).join("")}</ol></div>`;
+      }
+    }
+
+    const chars = [...new Set([...t.base, ...t.surface].filter(LT.isHan))];
+    if (chars.length) {
+      html += `<h4>한자</h4>`;
+      for (const ch of chars) html += kanjiCard(LT.han.info(ch), lang);
+    }
+    box.innerHTML = html;
+    box.querySelector(".btn-play-word")?.addEventListener("click", () => speak(t.surface));
+    box.querySelector(".btn-add")?.addEventListener("click", () => addVocab(t, a.text, entries));
+  }
+
+  function kanjiCard(k, lang) {
+    const rows = [];
+    if (k.koHun.length) rows.push(`<div class="ko">${esc(k.koHun.join(" / "))}${k.koForm ? ` <span class="pos">(${esc(k.koForm)})</span>` : ""}</div>`);
+    if (lang === "ja") {
+      if (k.on.length) rows.push(`<div><span class="lbl">음독</span> <span lang="ja">${esc(k.on.join("、"))}</span></div>`);
+      if (k.kun.length) rows.push(`<div><span class="lbl">훈독</span> <span lang="ja">${esc(k.kun.join("、"))}</span></div>`);
+      if (k.jaMean.length) rows.push(`<div><span class="lbl">뜻</span> ${esc(k.jaMean.join(", "))}</div>`);
+    } else {
+      if (k.mandarin) rows.push(`<div><span class="lbl">병음</span> ${esc(k.mandarin)}</div>`);
+      if (k.trad || k.simp) rows.push(`<div><span class="lbl">${k.trad ? "번체" : "간체"}</span> <span lang="zh-CN">${esc(k.trad || k.simp)}</span></div>`);
+      if (k.enDef) rows.push(`<div><span class="lbl">뜻</span> ${esc(k.enDef)}</div>`);
+    }
+    const facts = [];
+    if (k.strokes) facts.push(`${k.strokes}획`);
+    if (k.radical) facts.push(`부수 ${k.radical}`);
+    if (lang === "ja") {
+      if (k.grade) facts.push(k.grade <= 6 ? `교육한자 ${k.grade}학년` : k.grade === 8 ? "상용한자" : "인명용");
+      if (k.jlptOld) facts.push(`구JLPT ${k.jlptOld}급`);
+      if (k.freq) facts.push(`빈도 ${k.freq}위`);
+    }
+    if (facts.length) rows.push(`<div class="pos">${esc(facts.join(" · "))}</div>`);
+    return `<div class="kanji"><div class="big" lang="${LANG_ATTR[lang]}">${esc(k.ch)}</div><div>${rows.join("")}</div></div>`;
+  }
+
+  // ---------------------------------------------------------------- 단어장 (간단한 간격 반복; 5단계에서 FSRS 로 교체)
+  const INTERVAL_DAYS = [0, 1, 3, 7, 14, 30, 60, 120];
+  const vocab = () => LT.store.get("vocab", []);
+  const saveVocab = (v) => { LT.store.set("vocab", v); updateCounts(); };
+  const inVocab = (lang, word) => vocab().some((v) => v.lang === lang && v.word === word);
+
+  function addVocab(t, sentence, entries) {
+    const v = vocab();
+    if (v.some((x) => x.lang === settings.lang && x.word === t.base)) return;
+    let reading, meaning;
+    if (settings.lang === "ja") {
+      reading = t.base === t.surface ? t.reading : (entries[0]?.readings[0] || t.reading);
+      meaning = entries[0]?.senses.slice(0, 3).map((s) => s.gloss).join(" / ") || "";
+    } else {
+      reading = entries[0]?.pinyin || t.reading; // 단어장에는 성조 변화 전 사전 성조를 저장
+      meaning = entries[0]?.gloss.split("; ").slice(0, 4).join("; ") || "";
+    }
+    const ko = LT.han.koreanWord(t.base);
+    if (ko) meaning = `[${ko.reading}] ` + meaning;
+    v.push({ id: Date.now() + Math.random().toString(36).slice(2, 6), lang: settings.lang, word: t.base, reading, meaning, sentence, box: 0, due: Date.now(), added: Date.now() });
+    saveVocab(v);
+    renderDetail();
+  }
+
+  function updateCounts() {
+    const v = vocab().filter((x) => x.lang === settings.lang);
+    $("#vocab-count").textContent = v.length ? `(${v.length})` : "";
+    const due = v.filter((x) => x.due <= Date.now()).length;
+    $("#due-count").textContent = due ? String(due) : "";
+  }
+
+  function renderVocab() {
+    const list = vocab().filter((x) => x.lang === settings.lang).sort((a, b) => b.added - a.added);
+    const la = LANG_ATTR[settings.lang];
+    $("#vocab-body").innerHTML = list.length
+      ? list.map((x) => `<tr>
+          <td class="w" lang="${la}">${esc(x.word)}</td><td lang="${la}">${esc(x.reading)}</td><td>${esc(x.meaning)}</td>
+          <td class="s" lang="${la}">${esc(x.sentence)}</td><td>${x.box}단계</td>
+          <td><button data-del="${esc(x.id)}">삭제</button></td></tr>`).join("")
+      : `<tr><td colspan="6" class="empty">아직 단어가 없습니다. 읽기 화면에서 단어를 누르고 ＋ 단어장을 누르세요.</td></tr>`;
+  }
+
+  function exportVocab() {
+    const data = { app: "offline-language-tutor", version: 1, exported: new Date().toISOString(), vocab: vocab() };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
+    a.download = `단어장백업_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
+  function importVocab(file) {
+    const r = new FileReader();
+    r.onload = () => {
+      try {
+        const data = JSON.parse(r.result);
+        const incoming = Array.isArray(data) ? data : data.vocab;
+        if (!Array.isArray(incoming)) throw new Error("단어장 백업 파일이 아닙니다.");
+        const cur = vocab();
+        const keys = new Set(cur.map((x) => x.lang + "\u0000" + x.word));
+        let added = 0;
+        for (const x of incoming) if (x && x.word && x.lang && !keys.has(x.lang + "\u0000" + x.word)) { cur.push(x); added++; }
+        saveVocab(cur);
+        renderVocab();
+        alertInline(`${added}개 단어를 불러왔습니다.`);
+      } catch (e) { alertInline("불러오기 실패: " + e.message); }
+    };
+    r.readAsText(file, "utf-8");
+  }
+  function alertInline(msg) {
+    const p = document.createElement("p");
+    p.className = "hint";
+    p.textContent = msg;
+    $("#view-vocab .row").appendChild(p);
+    setTimeout(() => p.remove(), 4000);
+  }
+
+  // ---------------------------------------------------------------- 복습
+  let quizCard = null;
+  function renderQuiz(revealed = false) {
+    const box = $("#quiz");
+    const all = vocab().filter((x) => x.lang === settings.lang);
+    const due = all.filter((x) => x.due <= Date.now()).sort((a, b) => a.due - b.due);
+    if (!all.length) { box.innerHTML = `<div class="card"><p class="empty">단어장이 비어 있습니다.</p></div>`; return; }
+    if (!due.length) {
+      const next = Math.min(...all.map((x) => x.due));
+      box.innerHTML = `<div class="card"><p>오늘 복습할 단어를 모두 마쳤습니다.</p>
+        <p class="stat">다음 복습: ${new Date(next).toLocaleString("ko-KR")}</p></div>`;
+      return;
+    }
+    if (!revealed || !quizCard || !due.some((x) => x.id === quizCard.id)) quizCard = due[0];
+    const c = quizCard;
+    const la = LANG_ATTR[settings.lang];
+    const ctx = esc(c.sentence).replace(esc(c.word), `<b>${esc(c.word)}</b>`);
+    box.innerHTML = `<div class="card">
+      <div class="front" lang="${la}">${esc(c.word)}</div>
+      <div class="ctx" lang="${la}">${revealed ? ctx : ""}</div>
+      ${revealed
+        ? `<div class="back"><div class="rd" lang="${la}">${esc(c.reading)}</div><div class="mn">${esc(c.meaning)}</div></div>
+           <div class="row">
+             <button data-grade="0">모름 (다시)</button>
+             <button data-grade="1">애매함</button>
+             <button class="primary" data-grade="2">알았음</button>
+             <button class="btn-play-quiz" ${LT.speech.voiceFor(settings.lang) ? "" : "disabled"}>▶ 발음</button>
+           </div>`
+        : `<p class="hint">읽기와 뜻을 떠올린 뒤 확인하세요.</p><div class="row"><button class="primary" id="btn-reveal">정답 보기</button></div>`}
+      <div class="stat">남은 복습 ${due.length}개 · 이 단어 ${c.box}단계</div></div>`;
+  }
+  function gradeQuiz(g) {
+    const v = vocab();
+    const c = v.find((x) => x.id === quizCard.id);
+    if (!c) return;
+    if (g === 0) { c.box = 0; c.due = Date.now() + 10 * 60 * 1000; }
+    else if (g === 1) { c.box = Math.max(1, c.box); c.due = Date.now() + INTERVAL_DAYS[c.box] * 86400000; }
+    else { c.box = Math.min(c.box + 1, INTERVAL_DAYS.length - 1); c.due = Date.now() + INTERVAL_DAYS[c.box] * 86400000; }
+    saveVocab(v);
+    quizCard = null;
+    renderQuiz();
+  }
+
+  // ---------------------------------------------------------------- 이벤트
+  function selectToken(el) {
+    document.querySelectorAll(".tok.sel").forEach((x) => x.classList.remove("sel"));
+    el.classList.add("sel");
+    if (settings.practice) el.classList.add("revealed");
+    state.sel = { s: +el.dataset.s, t: +el.dataset.t };
+    renderDetail();
+  }
+
+  function bind() {
+    $("#lang-switch").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) switchLang(b.dataset.lang); });
+    $("#view-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("button");
+      if (!b) return;
+      settings.view = b.dataset.view;
+      saveSettings();
+      applySettings();
+      if (settings.view === "vocab") renderVocab();
+      if (settings.view === "quiz") renderQuiz();
+    });
+    $("#btn-analyze").addEventListener("click", analyzeInput);
+    $("#btn-sample").addEventListener("click", () => { $("#input").value = SAMPLES[settings.lang]; analyzeInput(); });
+    $("#btn-clear").addEventListener("click", () => { $("#input").value = ""; analyzeInput(); });
+    $("#file-open").addEventListener("change", (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      const r = new FileReader();
+      r.onload = () => { $("#input").value = r.result; analyzeInput(); };
+      r.readAsText(f, "utf-8");
+      e.target.value = "";
+    });
+
+    const opt = (id, key, fn = (el) => el.checked) => $(id).addEventListener("input", (e) => { settings[key] = fn(e.target); saveSettings(); applySettings(); });
+    opt("#opt-reading", "reading");
+    opt("#opt-practice", "practice");
+    opt("#opt-tone", "tone");
+    opt("#opt-structure", "structure");
+    opt("#opt-size", "size", (el) => +el.value);
+    opt("#opt-rate", "rate", (el) => +el.value);
+
+    $("#sentences").addEventListener("click", (e) => {
+      const tok = e.target.closest(".tok[data-s]");
+      if (tok) return selectToken(tok);
+      const play = e.target.closest(".btn-play");
+      if (play) {
+        const art = play.closest(".sent");
+        document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
+        art.classList.add("playing");
+        speak(state.analyses[+play.dataset.s].text, () => art.classList.remove("playing"));
+        return;
+      }
+      const nb = e.target.closest(".btn-notes");
+      if (nb) { const dl = nb.closest(".sent").querySelector(".notes"); dl.hidden = !dl.hidden; }
+    });
+    $("#sentences").addEventListener("keydown", (e) => {
+      if ((e.key === "Enter" || e.key === " ") && e.target.matches(".tok[data-s]")) { e.preventDefault(); selectToken(e.target); }
+    });
+
+    $("#btn-export").addEventListener("click", exportVocab);
+    $("#vocab-import").addEventListener("change", (e) => { if (e.target.files[0]) importVocab(e.target.files[0]); e.target.value = ""; });
+    $("#vocab-body").addEventListener("click", (e) => {
+      const id = e.target.dataset.del;
+      if (!id) return;
+      saveVocab(vocab().filter((x) => x.id !== id));
+      renderVocab();
+    });
+    $("#quiz").addEventListener("click", (e) => {
+      if (e.target.id === "btn-reveal") return renderQuiz(true);
+      if (e.target.dataset.grade != null) return gradeQuiz(+e.target.dataset.grade);
+      if (e.target.classList.contains("btn-play-quiz") && quizCard) speak(quizCard.word);
+    });
+  }
+
+  // ---------------------------------------------------------------- 시작
+  bind();
+  if (typeof DecompressionStream === "undefined") {
+    $("#sentences").innerHTML = `<p class="error">이 브라우저는 너무 오래되어 사전을 열 수 없습니다. Chrome 80 이상에서 열어 주세요.</p>`;
+  }
+  $("#input").value = LT.store.get("text." + settings.lang, "");
+  applySettings();
+  if (settings.view === "vocab") renderVocab();
+  if (settings.view === "quiz") renderQuiz();
+  if ($("#input").value.trim()) analyzeInput();
+})(window.LT);

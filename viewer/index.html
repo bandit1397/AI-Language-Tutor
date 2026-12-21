@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오프라인 어학 학습기</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">오프라인 어학 학습기</div>
+  <div class="seg" id="lang-switch" role="tablist" aria-label="언어">
+    <button data-lang="ja" lang="ja">日本語</button>
+    <button data-lang="zh" lang="zh-CN">中文</button>
+  </div>
+  <nav class="tabs" id="view-tabs">
+    <button data-view="read">읽기</button>
+    <button data-view="vocab">단어장 <span class="count" id="vocab-count"></span></button>
+    <button data-view="quiz">복습 <span class="count due" id="due-count"></span></button>
+    <button data-view="help">도움말</button>
+  </nav>
+</header>
+
+<main>
+  <!-- 읽기 -->
+  <section id="view-read" class="view">
+    <details class="input-panel" id="input-panel" open>
+      <summary>본문 입력</summary>
+      <textarea id="input" spellcheck="false" placeholder="공부할 문장을 붙여넣거나 텍스트 파일을 여세요."></textarea>
+      <div class="row">
+        <button class="primary" id="btn-analyze">분석하기</button>
+        <label class="btn">텍스트 파일 열기<input type="file" id="file-open" accept=".txt,.text,text/plain" hidden></label>
+        <button id="btn-sample">예문 넣기</button>
+        <button id="btn-clear">지우기</button>
+        <span class="hint">문장 단위로 나눠 읽기·뜻·문법을 보여 줍니다. 모든 처리는 이 PC 안에서 이루어집니다.</span>
+      </div>
+    </details>
+
+    <div class="toolbar">
+      <label><input type="checkbox" id="opt-reading" checked> <span id="lbl-reading">후리가나</span></label>
+      <label title="읽기를 가리고, 단어에 마우스를 올리거나 누르면 보입니다"><input type="checkbox" id="opt-practice"> 읽기 가리기(연습)</label>
+      <label id="wrap-tone"><input type="checkbox" id="opt-tone" checked> 성조 색</label>
+      <label id="wrap-structure"><input type="checkbox" id="opt-structure" checked> 문장 구조</label>
+      <label>글자 크기 <input type="range" id="opt-size" min="16" max="40" step="2"></label>
+      <label>말하기 속도 <input type="range" id="opt-rate" min="0.5" max="1.5" step="0.1"> <output id="rate-out"></output></label>
+      <span class="voice" id="voice-status"></span>
+    </div>
+
+    <div class="read-layout">
+      <div id="sentences" class="sentences"><p class="empty">위에 본문을 넣고 <b>분석하기</b>를 누르세요.</p></div>
+      <aside id="detail" class="detail"><p class="empty">단어를 누르면 읽기·뜻·한자 정보가 여기에 나옵니다.</p></aside>
+    </div>
+  </section>
+
+  <!-- 단어장 -->
+  <section id="view-vocab" class="view" hidden>
+    <div class="row">
+      <h2>단어장</h2>
+      <button id="btn-export">백업 파일로 내보내기</button>
+      <label class="btn">백업 불러오기<input type="file" id="vocab-import" accept=".json,application/json" hidden></label>
+      <span class="hint">학습 기록은 이 브라우저에 저장됩니다. 가끔 백업 파일로 내보내 두세요.</span>
+    </div>
+    <table class="vocab">
+      <thead><tr><th>단어</th><th>읽기</th><th>뜻</th><th>예문</th><th>복습 단계</th><th></th></tr></thead>
+      <tbody id="vocab-body"></tbody>
+    </table>
+  </section>
+
+  <!-- 복습 -->
+  <section id="view-quiz" class="view" hidden>
+    <div id="quiz"></div>
+  </section>
+
+  <!-- 도움말 -->
+  <section id="view-help" class="view help" hidden>
+    <h2>사용 방법</h2>
+    <ol>
+      <li>위에서 <b>日本語 / 中文</b>를 고릅니다.</li>
+      <li><b>본문 입력</b>에 문장을 붙여넣거나 텍스트 파일(.txt, UTF-8)을 열고 <b>분석하기</b>를 누릅니다.</li>
+      <li>단어를 누르면 오른쪽에 읽기, 품사, 활용, 사전 뜻, 한자 정보(한국 훈음 포함)가 나옵니다.</li>
+      <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 간격 반복으로 외웁니다.</li>
+      <li><b>읽기 가리기(연습)</b>를 켜면 후리가나·병음을 가리고 스스로 읽어 본 뒤 확인할 수 있습니다.</li>
+    </ol>
+    <h3>문장 구조 색 (일본어)</h3>
+    <p class="legend">
+      <span class="chunk role-topic"><span class="role-label">주제</span></span>
+      <span class="chunk role-subj"><span class="role-label">주어</span></span>
+      <span class="chunk role-obj"><span class="role-label">목적어</span></span>
+      <span class="chunk role-adv"><span class="role-label">부사어</span></span>
+      <span class="chunk role-mod"><span class="role-label">관형어</span></span>
+      <span class="chunk role-conn"><span class="role-label">연결</span></span>
+      <span class="chunk role-pred"><span class="role-label">서술어</span></span>
+    </p>
+    <p>문장 구조는 조사와 품사를 바탕으로 한 규칙 분석이라 복잡한 문장에서는 틀릴 수 있습니다. 3단계에서 AI 분석이 추가됩니다.</p>
+    <h3>성조 색 (중국어)</h3>
+    <p class="legend tones"><span class="t1">1성 mā</span> <span class="t2">2성 má</span> <span class="t3">3성 mǎ</span> <span class="t4">4성 mà</span> <span class="t0">경성 ma</span></p>
+    <p>병음은 실제로 읽는 성조 변화(不·一, 3성 연속)를 반영합니다. 사전에 적힌 원래 성조는 단어 정보에 따로 표시합니다.</p>
+    <h3>발음 듣기</h3>
+    <p>이 PC에 일본어·중국어 음성이 설치되어 있으면 바로 들을 수 있습니다. 음성이 없는 PC(사무실)에서는 4단계에서 집에서 만든 학습팩 MP3로 듣게 됩니다.</p>
+    <h3>데이터 출처와 라이선스</h3>
+    <ul class="small">
+      <li>JMdict / KANJIDIC2 — © Electronic Dictionary Research and Development Group, CC BY-SA 4.0 (jmdict-simplified 형식)</li>
+      <li>CC-CEDICT — © MDBG, CC BY-SA 4.0</li>
+      <li>Unihan Database — © Unicode, Inc., Unicode License</li>
+      <li>한자 훈음·한자어 — libhangul hanja.txt, © Choe Hwanjin, BSD</li>
+      <li>kuromoji.js (IPADIC) — Apache License 2.0 · pinyin-pro — MIT</li>
+    </ul>
+  </section>
+</main>
+
+<div class="loading" id="loading" hidden><div class="box"><div class="spinner"></div><p id="loading-msg">불러오는 중…</p></div></div>
+
+<script src="lib/lt-lib.js"></script>
+<script src="js/core.js"></script>
+<script src="js/grammar.js"></script>
+<script src="js/han.js"></script>
+<script src="js/ja.js"></script>
+<script src="js/zh.js"></script>
+<script src="js/ui.js"></script>
+</body>
+</html>

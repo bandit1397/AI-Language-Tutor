@@ -1,0 +1,31 @@
+{
+  "name": "ai-language-tutor",
+  "version": "1.0.0",
+  "description": "인터넷 없는 PC에서 쓰는 일본어·중국어 학습기",
+  "scripts": {
+    "build:dicts": "node scripts/build-dicts.mjs",
+    "build:lib": "node scripts/build-lib.mjs",
+    "build": "npm run build:dicts && npm run build:lib",
+    "test": "node scripts/smoke-test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bandit1397/AI-Language-Tutor.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "MIT",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/bandit1397/AI-Language-Tutor/issues"
+  },
+  "homepage": "https://github.com/bandit1397/AI-Language-Tutor#readme",
+  "dependencies": {
+    "kuromoji": "^0.1.2",
+    "pinyin-pro": "^3.29.5"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  },
+  "private": true
+}

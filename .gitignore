@@ -1,0 +1,9 @@
+node_modules/
+dicts/raw/
+# 생성물 (npm run build 로 다시 만듦)
+viewer/data/
+viewer/lib/
+dist/
+# 교재 촬영본·학습팩은 저작권 때문에 절대 올리지 않음
+packs/
+*.pdf
