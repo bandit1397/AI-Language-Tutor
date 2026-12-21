@@ -37,6 +37,23 @@ h2 { margin: 0 8px 0 0; font-size: 20px; }
 main { padding: 16px 20px 60px; max-width: 1500px; margin: 0 auto; }
 .view[hidden] { display: none; }
 
+/* 학습팩 */
+.library { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-top: 12px; }
+.pack-card { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; cursor: pointer; text-align: left; }
+.pack-card:hover { border-color: var(--accent); }
+.pack-card .t { font-size: 17px; font-weight: 700; }
+.pack-card .m { color: var(--muted); font-size: 13px; margin-top: 4px; }
+.pack-card .lang-tag { float: right; font-size: 12px; background: #eceae5; border-radius: 9px; padding: 0 8px; }
+.pack-bar { display: flex; justify-content: space-between; align-items: center; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 8px; }
+.page-head { display: flex; align-items: center; gap: 10px; margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+.page-head::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+.page-head button { padding: 1px 10px; font-size: 13px; }
+.page-photo { margin: 4px 0; background: #3a3936; border-radius: 8px; padding: 8px; text-align: center; }
+.page-photo img { max-width: 100%; max-height: 90vh; }
+.sent.para-cont { margin-top: -6px; border-top-left-radius: 0; border-top-right-radius: 0; }
+.sent.title-sent .line { font-weight: 700; }
+.sent-head .pg { margin-left: auto; }
+
 /* 입력 */
 .input-panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; margin-bottom: 12px; }
 .input-panel summary { cursor: pointer; font-weight: 700; }

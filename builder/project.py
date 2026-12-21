@@ -1,0 +1,214 @@
+"""작업 프로젝트 (D:\\LanguageTutor\\work\\<id>) 와 학습팩 생성.
+
+work/<id>/
+  meta.json            제목·언어·원본 파일·페이지 수
+  pages/p001.jpg       OCR 용 페이지 이미지
+  layout/p001.json     OCR 결과 + 검수 내용(줄별 text/keep/br)
+
+viewer/packs/<id>/     사무실로 가져가는 학습팩
+  pack.js              window.__LT_PACK[id] = {...}   (file:// 에서 <script> 로 읽힘)
+  pack.json            같은 내용 (도구용)
+  p001.jpg             원본 사진 (축소)
+viewer/packs/index.js  학습팩 목록
+"""
+from __future__ import annotations
+
+import json
+import shutil
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+from .config import PACK_LONG_SIDE, PACKS, WORK
+from .ocr import TERMINATORS, CLOSERS, analyze_layout, recognize, split_sentences
+from .pages import count_pages, iter_pages, resize_for_pack
+
+PACK_FORMAT = 1
+
+
+def _read(path: Path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write(path: Path, data) -> None:
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    tmp.replace(path)
+
+
+class Project:
+    def __init__(self, pid: str):
+        self.id = pid
+        self.dir = WORK / pid
+        if not (self.dir / "meta.json").exists():
+            raise FileNotFoundError(f"작업을 찾을 수 없습니다: {pid}")
+
+    # ------------------------------------------------------------ 생성·목록
+    @classmethod
+    def create(cls, inputs: list[Path], lang: str, title: str, progress: Callable[[str], None] = print) -> "Project":
+        pid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + lang
+        d = WORK / pid
+        (d / "pages").mkdir(parents=True)
+        (d / "layout").mkdir()
+        total = count_pages(inputs)
+        n = 0
+        for img in iter_pages(inputs):
+            n += 1
+            progress(f"페이지 이미지 준비 {n}/{total}")
+            img.save(d / "pages" / f"p{n:03d}.jpg", "JPEG", quality=90)
+        _write(d / "meta.json", {
+            "id": pid, "title": title, "lang": lang, "created": datetime.now().isoformat(timespec="seconds"),
+            "sources": [p.name for p in inputs], "pages": n,
+        })
+        return cls(pid)
+
+    @staticmethod
+    def list_all() -> list[dict]:
+        if not WORK.exists():
+            return []
+        out = []
+        for d in sorted(WORK.iterdir(), reverse=True):
+            if (d / "meta.json").exists():
+                out.append(_read(d / "meta.json"))
+        return out
+
+    @property
+    def meta(self) -> dict:
+        return _read(self.dir / "meta.json")
+
+    def page_image(self, n: int) -> Path:
+        return self.dir / "pages" / f"p{n:03d}.jpg"
+
+    def layout_path(self, n: int) -> Path:
+        return self.dir / "layout" / f"p{n:03d}.json"
+
+    def layout(self, n: int) -> dict | None:
+        p = self.layout_path(n)
+        return _read(p) if p.exists() else None
+
+    # ------------------------------------------------------------ OCR
+    def run_ocr(self, force: bool = False, progress: Callable[[str], None] = print) -> None:
+        from PIL import Image
+
+        meta = self.meta
+        for n in range(1, meta["pages"] + 1):
+            if self.layout_path(n).exists() and not force:
+                continue
+            progress(f"글자 인식(OCR) {n}/{meta['pages']} 쪽")
+            with Image.open(self.page_image(n)) as img:
+                img.load()
+                lay = analyze_layout(recognize(img), img.width, img.height, meta["lang"])
+                lay.update({"page": n, "w": img.width, "h": img.height, "reviewed": False})
+            _write(self.layout_path(n), lay)
+        self.link_pages()
+
+    def link_pages(self) -> None:
+        """쪽이 바뀌어도 문장이 이어지면 문단을 나누지 않는다 (들여쓰기 없고 앞 쪽이 문장 중간에서 끝난 경우)."""
+        prev_text = None
+        for n in range(1, self.meta["pages"] + 1):
+            lay = self.layout(n)
+            if not lay:
+                continue
+            body = [r for r in lay["rows"] if r["keep"] and r["kind"] in ("text", "title")]
+            if body and prev_text is not None and not lay.get("reviewed"):
+                first = body[0]
+                if first["kind"] == "text" and not first.get("indent"):
+                    first["br"] = _ends_sentence(prev_text)
+                    _write(self.layout_path(n), lay)
+            if body:
+                prev_text = body[-1]["text"]
+
+    # ------------------------------------------------------------ 검수 저장
+    def save_rows(self, n: int, rows: list[dict]) -> None:
+        lay = self.layout(n)
+        old = {r["id"]: r for r in lay["rows"]}
+        out = []
+        for r in rows:
+            base = old.get(r.get("id"), {"id": r.get("id"), "kind": "text", "ocr": "", "score": 1.0, "boxes": []})
+            base.update({k: r[k] for k in ("text", "keep", "br") if k in r})
+            if "kind" in r and r["kind"] in ("text", "title", "ruby", "edge"):
+                base["kind"] = r["kind"]
+            out.append(base)
+        lay["rows"] = out
+        lay["reviewed"] = True
+        _write(self.layout_path(n), lay)
+
+    # ------------------------------------------------------------ 문단·문장
+    def sentences(self) -> list[dict]:
+        meta = self.meta
+        paras: list[dict] = []  # {kind, chunks: [(page, text)]}
+        for n in range(1, meta["pages"] + 1):
+            lay = self.layout(n)
+            if not lay:
+                continue
+            for r in lay["rows"]:
+                t = (r.get("text") or "").strip()
+                if not r.get("keep") or not t:
+                    continue
+                kind = r.get("kind", "text")
+                if r.get("br") or not paras or kind == "title" or paras[-1]["kind"] == "title":
+                    paras.append({"kind": kind, "chunks": [(n, t)]})
+                else:
+                    prev = paras[-1]["chunks"][-1][1]
+                    sep = " " if prev[-1:].isascii() and prev[-1:].isalnum() and t[:1].isascii() and t[:1].isalnum() else ""
+                    paras[-1]["chunks"].append((n, sep + t))
+        out = []
+        for pi, p in enumerate(paras):
+            text = "".join(c[1] for c in p["chunks"])
+            # 글자 위치 → 쪽 번호
+            starts, pos = [], 0
+            for page, chunk in p["chunks"]:
+                starts.append((pos, page))
+                pos += len(chunk)
+            cursor = 0
+            for s in split_sentences(text):
+                at = text.find(s, cursor)
+                cursor = at + len(s) if at >= 0 else cursor
+                page = next((pg for st, pg in reversed(starts) if st <= max(at, 0)), p["chunks"][0][0])
+                out.append({"id": f"s{len(out) + 1:04d}", "page": page, "para": pi, "kind": p["kind"], "text": s})
+        return out
+
+    # ------------------------------------------------------------ 학습팩
+    def build_pack(self, progress: Callable[[str], None] = print) -> dict:
+        meta = self.meta
+        dest = PACKS / self.id
+        if dest.exists():
+            shutil.rmtree(dest)
+        dest.mkdir(parents=True)
+        pages = []
+        for n in range(1, meta["pages"] + 1):
+            progress(f"원본 사진 넣는 중 {n}/{meta['pages']}")
+            w, h = resize_for_pack(self.page_image(n), dest / f"p{n:03d}.jpg", PACK_LONG_SIDE)
+            pages.append({"n": n, "img": f"p{n:03d}.jpg", "w": w, "h": h})
+        sentences = self.sentences()
+        pack = {
+            "format": PACK_FORMAT, "id": self.id, "title": meta["title"], "lang": meta["lang"],
+            "created": meta["created"], "built": datetime.now().isoformat(timespec="seconds"),
+            "pages": pages, "sentences": sentences,
+        }
+        _write(dest / "pack.json", pack)
+        (dest / "pack.js").write_text(
+            "(window.__LT_PACK=window.__LT_PACK||{})[" + json.dumps(self.id) + "]=" + json.dumps(pack, ensure_ascii=False) + ";\n",
+            encoding="utf-8")
+        write_pack_index()
+        return {"id": self.id, "dir": str(dest), "pages": len(pages), "sentences": len(sentences)}
+
+
+def _ends_sentence(text: str) -> bool:
+    t = text.rstrip()
+    while t and t[-1] in CLOSERS:
+        t = t[:-1]
+    return bool(t) and t[-1] in TERMINATORS
+
+
+def write_pack_index() -> list[dict]:
+    PACKS.mkdir(parents=True, exist_ok=True)
+    items = []
+    for d in sorted(PACKS.iterdir()):
+        pj = d / "pack.json"
+        if d.is_dir() and pj.exists():
+            p = _read(pj)
+            items.append({"id": p["id"], "title": p["title"], "lang": p["lang"], "built": p["built"],
+                          "pages": len(p["pages"]), "sentences": len(p["sentences"])})
+    (PACKS / "index.js").write_text("window.__LT_PACK_INDEX=" + json.dumps(items, ensure_ascii=False) + ";\n", encoding="utf-8")
+    return items

@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>OCR 검수</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="review.css">
+</head>
+<body>
+<header class="top">
+  <div class="title-wrap">
+    <input id="title" class="pack-title" aria-label="학습팩 제목">
+    <span id="lang" class="lang"></span>
+  </div>
+  <nav id="pages" class="pages" aria-label="페이지"></nav>
+  <div class="actions">
+    <button id="btn-pack" class="primary">학습팩 만들기</button>
+    <button id="btn-quit">끝내기</button>
+  </div>
+</header>
+<div id="msg" class="msg" hidden></div>
+<main class="layout">
+  <section class="photo">
+    <div class="photo-tools">
+      <label>확대 <input type="range" id="zoom" min="40" max="200" value="100" step="10"></label>
+      <span class="hint">글상자를 누르면 오른쪽 줄로 이동합니다.</span>
+    </div>
+    <div class="photo-scroll" id="photo-scroll">
+      <div class="photo-inner" id="photo-inner">
+        <img id="page-img" alt="원본 페이지">
+        <svg id="overlay"></svg>
+      </div>
+    </div>
+  </section>
+  <section class="rows">
+    <div class="rows-head">
+      <b id="page-label"></b>
+      <label><input type="checkbox" id="show-hidden"> 제외된 줄 보기 (후리가나·쪽 번호 등) <span id="hidden-count"></span></label>
+    </div>
+    <p class="hint">
+      틀린 글자를 고치세요. <b>¶</b>는 새 문단 시작, 체크를 끄면 학습팩에서 빠집니다.
+      <span class="key">Enter</span> 다음 줄 · <span class="key">Ctrl+→/←</span> 다음/이전 쪽
+    </p>
+    <ol id="row-list" class="row-list"></ol>
+    <button id="btn-add" class="small">＋ 빠진 줄 추가</button>
+    <h3>이 쪽의 문장 미리보기 <span id="sent-count" class="hint"></span></h3>
+    <ol id="preview" class="preview"></ol>
+  </section>
+</main>
+<script src="review.js"></script>
+</body>
+</html>

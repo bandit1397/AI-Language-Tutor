@@ -1,0 +1,162 @@
+"""학습팩 생성기 (집 PC).
+
+    python -m builder new 교재.pdf [사진.jpg …] [--lang ja|zh] [--title 제목]
+        → 페이지 이미지 준비 → OCR → 검수 화면 열기
+    python -m builder review [작업ID]     검수 화면 다시 열기
+    python -m builder pack 작업ID         검수 화면 없이 학습팩 만들기
+    python -m builder ocr 작업ID [--force]
+    python -m builder list
+    python -m builder delete-pack 작업ID  학습팩 지우기
+    python -m builder sample              시험용 촬영 교재 PDF 만들기
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+import warnings
+from pathlib import Path
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+from .config import LANG_NAMES, SAMPLES, WORK  # noqa: E402
+
+
+def _progress(msg: str) -> None:
+    print("\r" + msg.ljust(60), end="", flush=True)
+
+
+def _ask(prompt: str, default: str | None = None) -> str:
+    try:
+        v = input(prompt).strip()
+    except EOFError:
+        v = ""
+    return v or (default or "")
+
+
+def _ask_lang() -> str:
+    while True:
+        v = _ask("언어를 고르세요  1) 일본어  2) 중국어  : ")
+        if v in ("1", "ja"):
+            return "ja"
+        if v in ("2", "zh"):
+            return "zh"
+
+
+def _pick_project(pid: str | None):
+    from .project import Project
+
+    if pid:
+        return Project(pid)
+    items = Project.list_all()
+    if not items:
+        sys.exit("작업이 없습니다. 먼저 PDF를 make-pack.bat 에 끌어다 놓으세요.")
+    print("작업 목록:")
+    for i, m in enumerate(items[:20], 1):
+        print(f"  {i:2}) {m['title']}  [{LANG_NAMES.get(m['lang'])}, {m['pages']}쪽]  {m['id']}")
+    v = _ask("번호를 고르세요 (Enter = 1): ", "1")
+    return Project(items[int(v) - 1]["id"])
+
+
+def cmd_new(a) -> None:
+    from .project import Project
+    from .review_server import serve
+
+    files = [Path(f.strip('"')) for f in a.files]
+    if not files:
+        f = _ask("PDF 또는 사진 파일 경로를 넣으세요: ").strip('"')
+        files = [Path(f)] if f else []
+    missing = [f for f in files if not f.exists()]
+    if not files or missing:
+        sys.exit(f"파일을 찾을 수 없습니다: {', '.join(map(str, missing)) or '(없음)'}")
+    lang = a.lang or _ask_lang()
+    title = a.title or _ask(f"제목 (Enter = {files[0].stem}): ", files[0].stem)
+
+    t0 = time.time()
+    proj = Project.create(files, lang, title, progress=_progress)
+    print()
+    proj.run_ocr(progress=_progress)
+    print(f"\n완료: {proj.meta['pages']}쪽, {time.time() - t0:.0f}초 · 작업 ID {proj.id}")
+    if not a.no_review:
+        serve(proj)
+
+
+def cmd_review(a) -> None:
+    from .review_server import serve
+
+    serve(_pick_project(a.id), open_browser=not a.no_browser, port=a.port)
+
+
+def cmd_pack(a) -> None:
+    proj = _pick_project(a.id)
+    r = proj.build_pack(progress=_progress)
+    print(f"\n학습팩: {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+
+
+def cmd_ocr(a) -> None:
+    proj = _pick_project(a.id)
+    proj.run_ocr(force=a.force, progress=_progress)
+    print("\n완료")
+
+
+def cmd_list(a) -> None:
+    from .project import Project
+
+    for m in Project.list_all():
+        print(f"{m['id']}  {m['title']}  [{LANG_NAMES.get(m['lang'])}, {m['pages']}쪽]")
+    print(f"(작업 폴더: {WORK})")
+
+
+def cmd_delete_pack(a) -> None:
+    import shutil
+
+    from .config import PACKS
+    from .project import write_pack_index
+
+    d = PACKS / a.id
+    if not (d / "pack.json").exists():
+        sys.exit(f"학습팩이 없습니다: {a.id}")
+    shutil.rmtree(d)
+    write_pack_index()
+    print(f"학습팩을 지웠습니다: {a.id} (작업 폴더는 남아 있어 다시 만들 수 있습니다)")
+
+
+def cmd_sample(a) -> None:
+    from .sample import make_samples
+
+    for p in make_samples(SAMPLES):
+        print(p)
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="builder", description="휴대폰 촬영 교재 → 오프라인 학습팩")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("new", help="PDF/사진으로 새 학습팩 작업 시작")
+    p.add_argument("files", nargs="*")
+    p.add_argument("--lang", choices=["ja", "zh"])
+    p.add_argument("--title")
+    p.add_argument("--no-review", action="store_true")
+    p.set_defaults(fn=cmd_new)
+    p = sub.add_parser("review", help="검수 화면 열기")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--port", type=int, default=0)
+    p.set_defaults(fn=cmd_review)
+    p = sub.add_parser("pack", help="학습팩 만들기")
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=cmd_pack)
+    p = sub.add_parser("ocr", help="OCR 다시 하기")
+    p.add_argument("id", nargs="?")
+    p.add_argument("--force", action="store_true")
+    p.set_defaults(fn=cmd_ocr)
+    sub.add_parser("list", help="작업 목록").set_defaults(fn=cmd_list)
+    p = sub.add_parser("delete-pack", help="viewer/packs 에서 학습팩 지우기")
+    p.add_argument("id")
+    p.set_defaults(fn=cmd_delete_pack)
+    sub.add_parser("sample", help="시험용 PDF 만들기").set_defaults(fn=cmd_sample)
+    a = ap.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

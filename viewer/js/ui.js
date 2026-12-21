@@ -11,11 +11,12 @@
   };
 
   const settings = Object.assign(
-    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, size: 24, rate: 0.9 },
+    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, size: 24, rate: 0.9, packId: null },
     LT.store.get("settings", {})
   );
   const saveSettings = () => LT.store.set("settings", settings);
-  const state = { analyses: [], sel: null };
+  const state = { analyses: [], sel: null, pack: null };
+  const packIndex = () => window.__LT_PACK_INDEX || [];
 
   const engine = () => (settings.lang === "ja" ? LT.ja : LT.zh);
 
@@ -48,12 +49,15 @@
     $("#wrap-tone").hidden = settings.lang !== "zh";
     $("#wrap-structure").hidden = settings.lang !== "ja";
     $("#input").setAttribute("lang", LANG_ATTR[settings.lang]);
+    $("#pack-bar").hidden = !state.pack;
+    $("#input-panel").hidden = !!state.pack;
     updateVoice();
     updateCounts();
   }
 
   async function switchLang(lang) {
     if (settings.lang === lang) return;
+    if (state.pack) closePack(false);
     LT.store.set("text." + settings.lang, $("#input").value);
     settings.lang = lang;
     saveSettings();
@@ -119,6 +123,79 @@
     }
   }
 
+  // ---------------------------------------------------------------- 학습팩
+  function renderLibrary() {
+    const list = packIndex();
+    $("#library").innerHTML = list.length
+      ? list.slice().sort((a, b) => (b.built || "").localeCompare(a.built || "")).map((p) => `
+          <button class="pack-card" data-pack="${esc(p.id)}">
+            <span class="lang-tag">${p.lang === "ja" ? "日本語" : "中文"}</span>
+            <div class="t">${esc(p.title)}</div>
+            <div class="m">${p.pages}쪽 · ${p.sentences}문장 · ${esc((p.built || "").slice(0, 10))}</div>
+          </button>`).join("")
+      : `<p class="empty">학습팩이 없습니다. 집 PC에서 make-pack.bat 으로 만든 뒤 viewer 폴더를 통째로 복사해 오세요.</p>`;
+  }
+
+  async function openPack(id) {
+    try {
+      busy("학습팩 여는 중…");
+      await LT.loadScript(`packs/${id}/pack.js`);
+      const pack = window.__LT_PACK?.[id];
+      if (!pack) throw new Error("학습팩 파일이 손상되었습니다: " + id);
+      if (settings.lang !== pack.lang) {
+        LT.store.set("text." + settings.lang, $("#input").value);
+        settings.lang = pack.lang;
+      }
+      state.pack = pack;
+      settings.packId = id;
+      settings.view = "read";
+      saveSettings();
+      $("#pack-title").textContent = pack.title;
+      $("#pack-info").textContent = `${pack.pages.length}쪽 · ${pack.sentences.length}문장`;
+      applySettings();
+      await engine().load((m) => busy(m));
+      busy("문장 분석 중…");
+      await nextFrame();
+      state.analyses = pack.sentences.map((s) => {
+        const a = Object.assign(engine().analyze(s.text), { page: s.page, para: s.para, kind: s.kind, sid: s.id });
+        if (s.kind === "title") a.chunks = null; // 제목에는 문장 성분 표시를 하지 않음
+        return a;
+      });
+      state.sel = null;
+      renderSentences();
+      renderDetail();
+    } catch (e) {
+      console.error(e);
+      settings.packId = null;
+      saveSettings();
+      state.pack = null;
+      applySettings();
+      $("#sentences").innerHTML = `<p class="error">학습팩을 열 수 없습니다: ${esc(e.message || e)}</p>`;
+    } finally {
+      busy(null);
+    }
+  }
+
+  function closePack(reanalyze = true) {
+    state.pack = null;
+    settings.packId = null;
+    saveSettings();
+    state.analyses = [];
+    state.sel = null;
+    applySettings();
+    renderSentences();
+    renderDetail();
+    if (reanalyze && $("#input").value.trim()) analyzeInput();
+  }
+
+  function togglePhoto(n, force) {
+    const fig = $(`#photo-${n}`);
+    if (!fig) return;
+    const img = fig.querySelector("img");
+    if (!img.getAttribute("src")) img.src = img.dataset.src;
+    fig.hidden = force != null ? !force : !fig.hidden;
+  }
+
   // ---------------------------------------------------------------- 본문 렌더링
   function rubyHTML(ruby) {
     return ruby.map((r) => {
@@ -139,7 +216,17 @@
       return;
     }
     const hasVoice = !!LT.speech.voiceFor(settings.lang);
+    const pack = state.pack;
     box.innerHTML = state.analyses.map((a, si) => {
+      const prev = state.analyses[si - 1];
+      let head = "";
+      if (pack && (!prev || prev.page !== a.page)) {
+        const pg = pack.pages.find((p) => p.n === a.page);
+        head = `<div class="page-head">${a.page}쪽 ${pg ? `<button data-photo="${a.page}">원본 사진</button>` : ""}</div>
+          ${pg ? `<figure class="page-photo" id="photo-${a.page}" hidden><img data-src="packs/${esc(pack.id)}/${esc(pg.img)}" alt="${a.page}쪽 원본"></figure>` : ""}`;
+      }
+      const cont = pack && prev && prev.para === a.para && !head ? " para-cont" : "";
+      const title = a.kind === "title" ? " title-sent" : "";
       let line;
       if (a.chunks) {
         line = a.chunks.map((c) => {
@@ -153,7 +240,7 @@
       const notes = a.notes.length
         ? `<dl class="notes" hidden>${a.notes.map((n) => `<dt lang="${LANG_ATTR[settings.lang]}">${esc(n.title)}</dt><dd>${esc(n.body)}</dd>`).join("")}</dl>`
         : "";
-      return `<article class="sent" data-s="${si}">
+      return `${head}<article class="sent${cont}${title}" data-s="${si}">
         <div class="sent-head">
           <span class="num">${si + 1}</span>
           <button class="btn-play" data-s="${si}" ${hasVoice ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
@@ -386,6 +473,7 @@
       applySettings();
       if (settings.view === "vocab") renderVocab();
       if (settings.view === "quiz") renderQuiz();
+      if (settings.view === "library") renderLibrary();
     });
     $("#btn-analyze").addEventListener("click", analyzeInput);
     $("#btn-sample").addEventListener("click", () => { $("#input").value = SAMPLES[settings.lang]; analyzeInput(); });
@@ -419,7 +507,17 @@
         return;
       }
       const nb = e.target.closest(".btn-notes");
-      if (nb) { const dl = nb.closest(".sent").querySelector(".notes"); dl.hidden = !dl.hidden; }
+      if (nb) { const dl = nb.closest(".sent").querySelector(".notes"); dl.hidden = !dl.hidden; return; }
+      const ph = e.target.closest("[data-photo]");
+      if (ph) togglePhoto(ph.dataset.photo);
+    });
+    $("#library").addEventListener("click", (e) => { const c = e.target.closest("[data-pack]"); if (c) openPack(c.dataset.pack); });
+    $("#btn-close-pack").addEventListener("click", () => closePack());
+    $("#btn-photos").addEventListener("click", (e) => {
+      const open = e.target.dataset.open !== "1";
+      e.target.dataset.open = open ? "1" : "0";
+      e.target.textContent = open ? "원본 사진 모두 접기" : "원본 사진 모두 펼치기";
+      (state.pack?.pages || []).forEach((p) => togglePhoto(p.n, open));
     });
     $("#sentences").addEventListener("keydown", (e) => {
       if ((e.key === "Enter" || e.key === " ") && e.target.matches(".tok[data-s]")) { e.preventDefault(); selectToken(e.target); }
@@ -446,8 +544,13 @@
     $("#sentences").innerHTML = `<p class="error">이 브라우저는 너무 오래되어 사전을 열 수 없습니다. Chrome 80 이상에서 열어 주세요.</p>`;
   }
   $("#input").value = LT.store.get("text." + settings.lang, "");
+  if (settings.packId && !packIndex().some((p) => p.id === settings.packId)) settings.packId = null;
+  // 학습팩이 있는데 아무것도 열려 있지 않으면 학습팩 목록부터 보여 준다
+  if (!settings.packId && packIndex().length && !$("#input").value.trim() && settings.view === "read") settings.view = "library";
   applySettings();
   if (settings.view === "vocab") renderVocab();
   if (settings.view === "quiz") renderQuiz();
-  if ($("#input").value.trim()) analyzeInput();
+  if (settings.view === "library") renderLibrary();
+  if (settings.packId) openPack(settings.packId);
+  else if ($("#input").value.trim()) analyzeInput();
 })(window.LT);

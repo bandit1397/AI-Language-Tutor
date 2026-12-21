@@ -91,15 +91,27 @@ window.LT = window.LT || {};
   LT.isHan = (c) => /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/.test(c) || (c.codePointAt(0) >= 0x20000 && c.codePointAt(0) <= 0x3134f);
 
   // 문장 나누기 (。！？!? 와 줄바꿈 기준, 닫는 괄호는 앞 문장에 붙임)
+  // builder/ocr.py 의 split_sentences 와 같은 규칙 (바꿀 때 둘 다 고칠 것)
+  const TERM = "。．！？!?", CLOSE = "」』）)\"”’", NO_CUT_AFTER = "とっ、，";
   LT.splitSentences = function (text) {
     const out = [];
     for (const para of String(text).replace(/\r/g, "").split(/\n+/)) {
-      const re = /[^。．！？!?]*(?:[。．！？!?]+[」』）)"”’]*|$)/g;
-      let m;
-      while ((m = re.exec(para)) && m[0] !== "") {
-        const s = m[0].trim();
-        if (s) out.push(s);
+      const c = [...para];
+      let start = 0, i = 0;
+      while (i < c.length) {
+        if (!TERM.includes(c[i])) { i++; continue; }
+        let j = i;
+        while (j < c.length && TERM.includes(c[j])) j++;
+        while (j < c.length && CLOSE.includes(c[j])) j++;
+        if (j >= c.length || !NO_CUT_AFTER.includes(c[j])) {
+          const s = c.slice(start, j).join("").trim();
+          if (s) out.push(s);
+          start = j;
+        }
+        i = j;
       }
+      const s = c.slice(start).join("").trim();
+      if (s) out.push(s);
     }
     return out;
   };

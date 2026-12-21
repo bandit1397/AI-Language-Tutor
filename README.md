@@ -13,7 +13,7 @@
 ## 개발 단계
 
 - [x] **1단계 — 학습 화면(viewer)**: 문장 입력 → 후리가나/병음(성조 색·성조 변화), 단어 사전, 한자 정보(한국 훈음 포함), 일본어 문장 구조(문절·성분), 문법 노트, 단어장, 간격 반복 복습
-- [ ] 2단계 — 집 PC 학습팩 생성기: 휴대폰 촬영 PDF → OCR → 검수 화면 → 학습팩
+- [x] **2단계 — 학습팩 생성기(builder)**: 휴대폰 촬영 PDF/사진 → OCR(PP-OCRv6) → 검수 화면 → 학습팩(원본 사진 포함)
 - [ ] 3단계 — 로컬 AI(Ollama + Qwen) 한국어 해석·문장 구조·문법 설명
 - [ ] 4단계 — 고품질 음성 MP3 (VOICEVOX / MeloTTS) — 사무실 PC에 일본어·중국어 음성이 없으므로 필수
 - [ ] 5단계 — FSRS 복습, 받아쓰기·빈칸 시험, 획순, 섀도잉 녹음
@@ -26,14 +26,42 @@ Node.js 18 이상이 필요합니다.
 npm install
 npm run build      # 사전 내려받기·변환(약 2분) + 라이브러리 묶기
 npm test           # 헤드리스 Chrome 으로 동작 확인 (선택)
+D:\LanguageTutor\venv\Scripts\python.exe -m builder sample   # 시험용 촬영 교재 PDF (선택)
 ```
 
 생성되는 `viewer/data/`(약 41MB)와 `viewer/lib/`는 저장소에 올리지 않습니다.
 
+## 학습팩 생성기 설치 (집 PC, 한 번만)
+
+C: 드라이브 공간이 부족하므로 Python 과 모델은 `D:\LanguageTutor` 에 둡니다 (약 0.6GB).
+
+```bat
+:: Python 3.12 를 D:\LanguageTutor\Python312 에 설치 (PATH 추가 안 함)
+D:\LanguageTutor\Python312\python.exe -m venv D:\LanguageTutor\venv
+set PIP_CACHE_DIR=D:\LanguageTutor\pip-cache
+D:\LanguageTutor\venv\Scripts\python.exe -m pip install -r builder\requirements.txt
+```
+
+OCR 모델(PP-OCRv6 small, 일본어·중국어 공용)은 처음 실행할 때 `D:\LanguageTutor\models` 로 내려받습니다.
+다른 위치를 쓰려면 환경변수 `LT_HOME` 을 지정하세요.
+
+## 교재로 학습팩 만들기 (집 PC)
+
+1. 휴대폰 스캔 앱(Microsoft Lens, vFlat, 기본 카메라의 문서 스캔 등)으로 교재를 찍어 **PDF** 로 저장합니다.
+   - 밝은 곳에서, 페이지가 화면에 꽉 차고 평평하게. 한 번에 20쪽 정도가 적당합니다.
+2. PDF(또는 사진 여러 장)를 **`make-pack.bat` 위에 끌어다 놓습니다.** 언어와 제목을 물으면 답합니다.
+3. 글자 인식(쪽당 약 4초)이 끝나면 **검수 화면**이 브라우저에 열립니다.
+   - 왼쪽 원본 사진과 오른쪽 인식 결과를 비교해 틀린 글자를 고칩니다. 확신도가 낮은 줄은 주황색입니다.
+   - 후리가나·병음·머리글·쪽 번호는 자동으로 빠집니다 (회색). `¶` 로 문단을 나누거나 합칩니다.
+   - 아래 **문장 미리보기**로 문장이 제대로 나뉘는지 확인합니다.
+4. **학습팩 만들기** → `viewer/packs/<작업ID>/` 에 저장됩니다. 마치면 **끝내기**.
+
+다시 검수하려면 `open-review.bat`, 학습팩을 지우려면 `python -m builder delete-pack <작업ID>`.
+
 ## 사무실 PC로 옮기기
 
-1. `viewer` 폴더 전체를 USB에 복사합니다 (약 42MB).
-2. 사무실 PC에서 `viewer/index.html`을 Chrome으로 엽니다.
+1. `viewer` 폴더 전체를 USB에 복사합니다 (약 42MB + 학습팩마다 수 MB).
+2. 사무실 PC에서 `viewer/index.html`을 Chrome으로 엽니다. **학습팩** 탭에서 교재를 고릅니다.
 3. 단어장·복습 기록은 그 PC의 Chrome에 저장됩니다. **단어장 → 백업 파일로 내보내기**로 가끔 백업하세요.
 
 > 사무실 반입 전 보안 담당자 허가를 받으세요. 실행 파일 없이 HTML/JS/데이터 파일만 있습니다.

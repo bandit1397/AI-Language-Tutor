@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>오프라인 어학 학습기</title>
+<link rel="icon" href="data:,">
 <link rel="stylesheet" href="css/app.css">
 </head>
 <body>
@@ -14,6 +15,7 @@
     <button data-lang="zh" lang="zh-CN">中文</button>
   </div>
   <nav class="tabs" id="view-tabs">
+    <button data-view="library">학습팩</button>
     <button data-view="read">읽기</button>
     <button data-view="vocab">단어장 <span class="count" id="vocab-count"></span></button>
     <button data-view="quiz">복습 <span class="count due" id="due-count"></span></button>
@@ -22,8 +24,21 @@
 </header>
 
 <main>
+  <!-- 학습팩 목록 -->
+  <section id="view-library" class="view" hidden>
+    <div class="row"><h2>학습팩</h2><span class="hint">집에서 만든 학습팩(viewer/packs 폴더)이 여기에 나옵니다.</span></div>
+    <div id="library" class="library"></div>
+  </section>
+
   <!-- 읽기 -->
   <section id="view-read" class="view">
+    <div class="pack-bar" id="pack-bar" hidden>
+      <div><b id="pack-title"></b> <span class="hint" id="pack-info"></span></div>
+      <div class="row">
+        <button id="btn-photos">원본 사진 모두 펼치기</button>
+        <button id="btn-close-pack">학습팩 닫기</button>
+      </div>
+    </div>
     <details class="input-panel" id="input-panel" open>
       <summary>본문 입력</summary>
       <textarea id="input" spellcheck="false" placeholder="공부할 문장을 붙여넣거나 텍스트 파일을 여세요."></textarea>
@@ -110,6 +125,7 @@
 
 <div class="loading" id="loading" hidden><div class="box"><div class="spinner"></div><p id="loading-msg">불러오는 중…</p></div></div>
 
+<script src="packs/index.js" onerror="window.__LT_PACK_INDEX=[]"></script>
 <script src="lib/lt-lib.js"></script>
 <script src="js/core.js"></script>
 <script src="js/grammar.js"></script>
