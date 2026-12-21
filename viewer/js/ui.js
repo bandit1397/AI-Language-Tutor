@@ -216,7 +216,7 @@
       busy("문장 분석 중…");
       await nextFrame();
       state.analyses = pack.sentences.map((s) => {
-        const a = Object.assign(withPatterns(engine().analyze(s.text)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "", audio: s.audio || "" });
+        const a = Object.assign(withPatterns(engine().analyze(s.text, s.yomi)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "", audio: s.audio || "" });
         if (s.kind === "title") a.chunks = null; // 제목에는 문장 성분 표시를 하지 않음
         return a;
       });
@@ -268,10 +268,51 @@
     return `<span class="${cls}"${attrs}>${rubyHTML(t.ruby)}</span>`;
   }
 
-  // 문형 사전(patterns.js) 결과를 분석에 붙인다
+  // 문형 사전(patterns.js) 결과를 분석에 붙이고, 직접 고친 읽기를 적용한다
   function withPatterns(a) {
     a.patterns = LT.patterns ? LT.patterns.find(settings.lang, a.text) : [];
+    if (settings.lang === "ja") applyYomiFix(a);
     return a;
+  }
+
+  // ---------------------------------------------------------------- 읽기 직접 고치기 (이 PC 에 저장)
+  const yomiFix = () => LT.store.get("yomiFix", {});
+  const fixKey = (a, ti) => `${a.text}\u0000${ti}`;
+  function applyYomiFix(a) {
+    const fx = yomiFix();
+    a.tokens.forEach((t, ti) => {
+      const r = fx[fixKey(a, ti)] || fx["*\u0000" + t.surface];
+      if (r && r !== t.reading) { t.reading = r; t.ruby = LT.ja.furigana(t.surface, r); t.fixed = true; }
+    });
+  }
+  function saveYomiFix(a, ti, reading, everywhere) {
+    const fx = yomiFix();
+    const t = a.tokens[ti];
+    delete fx[fixKey(a, ti)];
+    delete fx["*\u0000" + t.surface];
+    if (reading) fx[everywhere ? "*\u0000" + t.surface : fixKey(a, ti)] = reading;
+    LT.store.set("yomiFix", fx);
+    // 화면에 있는 모든 문장 다시 적용
+    for (const x of state.analyses) {
+      x.tokens.forEach((tk, k) => {
+        if (tk.surface !== t.surface) return;
+        const r = fx[fixKey(x, k)] || fx["*\u0000" + tk.surface];
+        if (r) { tk.reading = r; tk.ruby = LT.ja.furigana(tk.surface, r); tk.fixed = true; }
+      });
+    }
+    if (!reading) { // 되돌리기: 고친 기록이 없는 같은 단어는 원래 분석으로
+      for (const x of state.analyses) {
+        if (!x.tokens.some((tk) => tk.surface === t.surface && tk.fixed)) continue;
+        const s = state.pack && state.pack.sentences.find((y) => y.text === x.text);
+        const fresh = engine().analyze(x.text, s && s.yomi).tokens;
+        x.tokens.forEach((tk, k) => {
+          if (tk.surface === t.surface && !(fx[fixKey(x, k)] || fx["*\u0000" + tk.surface]) && fresh[k]) x.tokens[k] = fresh[k];
+        });
+      }
+    }
+    renderSentences();
+    document.querySelector(`.tok[data-s="${state.sel.s}"][data-t="${state.sel.t}"]`)?.classList.add("sel");
+    renderDetail();
   }
 
   function renderSentences() {
@@ -345,7 +386,16 @@
       </div>
       <dl class="meta">`;
     if (lang === "ja") {
-      html += `<dt>읽기</dt><dd lang="ja">${esc(t.reading || "-")}</dd>
+      const cands = [...new Set(entries.flatMap((e) => e.forms.includes(t.surface) || e.forms.includes(t.base) ? e.readings : []))]
+        .filter((r) => r !== t.reading).slice(0, 4);
+      html += `<dt>읽기</dt><dd lang="ja">${esc(t.reading || "-")} ${t.fixed ? `<span class="badge">직접 고침</span>` : ""}
+          <button class="link btn-fix" title="읽기가 틀렸으면 고칠 수 있습니다 (이 PC 에 저장)">고치기</button>
+          <div class="fix-box" hidden>
+            <input class="fix-in" lang="ja" value="${esc(t.reading || "")}" placeholder="ひらがな">
+            ${cands.map((r) => `<button class="fix-cand" data-r="${esc(r)}" lang="ja">${esc(r)}</button>`).join("")}
+            <label><input type="checkbox" class="fix-all"> 모든 문장의 「${esc(t.surface)}」</label>
+            <button class="primary fix-save">저장</button> ${t.fixed ? `<button class="fix-reset">원래대로</button>` : ""}
+          </div></dd>
         <dt>품사</dt><dd>${esc(t.posKo)}</dd>`;
       if (t.base !== t.surface) html += `<dt>기본형</dt><dd lang="ja">${esc(t.base)}</dd>`;
       if (t.conj) html += `<dt>활용</dt><dd>${esc(t.conj)}</dd>`;
@@ -384,6 +434,15 @@
     box.innerHTML = html;
     box.querySelector(".btn-play-word")?.addEventListener("click", () => speak(t.surface));
     box.querySelector(".btn-add")?.addEventListener("click", () => addVocab(t, a.text, entries, a));
+    box.querySelector(".btn-fix")?.addEventListener("click", () => { const f = box.querySelector(".fix-box"); f.hidden = !f.hidden; f.querySelector("input").focus(); });
+    box.querySelectorAll(".fix-cand").forEach((b) => b.addEventListener("click", () => { box.querySelector(".fix-in").value = b.dataset.r; }));
+    const save = () => {
+      const r = LT.kataToHira(box.querySelector(".fix-in").value.trim());
+      if (r && /^[\u3041-\u309fー]+$/.test(r)) saveYomiFix(a, sel.t, r, box.querySelector(".fix-all").checked);
+    };
+    box.querySelector(".fix-save")?.addEventListener("click", save);
+    box.querySelector(".fix-in")?.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) save(); });
+    box.querySelector(".fix-reset")?.addEventListener("click", () => saveYomiFix(a, sel.t, "", false));
   }
 
   function kanjiCard(k, lang) {
@@ -453,7 +512,7 @@
   }
 
   function exportVocab() {
-    const data = { app: "offline-language-tutor", version: 1, exported: new Date().toISOString(), vocab: vocab() };
+    const data = { app: "offline-language-tutor", version: 1, exported: new Date().toISOString(), vocab: vocab(), yomiFix: yomiFix() };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
     a.download = `단어장백업_${new Date().toISOString().slice(0, 10)}.json`;
@@ -473,6 +532,7 @@
         let added = 0;
         for (const x of incoming) if (x && x.word && x.lang && !keys.has(x.lang + "\u0000" + x.word)) { cur.push(x); added++; }
         saveVocab(cur);
+        if (data.yomiFix && typeof data.yomiFix === "object") LT.store.set("yomiFix", Object.assign(yomiFix(), data.yomiFix));
         renderVocab();
         alertInline(`${added}개 단어를 불러왔습니다.`);
       } catch (e) { alertInline("불러오기 실패: " + e.message); }

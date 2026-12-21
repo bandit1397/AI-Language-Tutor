@@ -8,3 +8,5 @@ lameenc>=1.7
 kokoro-onnx>=0.6
 misaki[zh]>=0.9
 # VOICEVOX Core 는 PyPI 에 없음: README 의 '음성 엔진 설치' 참고 (GitHub 릴리스의 wheel)
+sudachipy>=0.6
+sudachidict_full

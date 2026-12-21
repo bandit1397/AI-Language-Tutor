@@ -88,6 +88,13 @@ VOICEVOX 음성은 무료지만 **"VOICEVOX:캐릭터명" 표기가 필요**합�
 
 다시 검수하려면 `open-review.bat`, 학습팩을 지우려면 `python -m builder delete-pack <작업ID>`.
 
+## 일본어 읽기 보정 (집 PC)
+
+학습 화면의 형태소 분석기(kuromoji, IPADIC)는 사전이 오래되어 `日本人との間` 을 「ま」, `日本人` 을 「にっぽんじん」 처럼 틀리게 읽을 때가 있습니다.
+학습팩을 만들 때 집 PC에서 **Sudachi(SudachiDict full)** 와 **UniDic** 으로 읽기를 다시 계산해 넣고,
+학습 화면이 kuromoji · Sudachi · UniDic 세 읽기의 다수결로 정합니다 (시험 문장 43개 기준 정답 30 → 35개).
+그래도 틀린 읽기는 학습 화면에서 단어를 누르고 **읽기 → 고치기** 로 직접 고칠 수 있습니다 (이 PC 에 저장, 단어장 백업에 포함).
+
 ## AI 한국어 해석 (집 PC, 3단계)
 
 - [Ollama](https://ollama.com) 와 무료 모델 **Gemma 3 4B** 를 씁니다 (한 번만: `ollama pull gemma3:4b`, 약 3.3GB, 모델은 `D:\ollama\models`).

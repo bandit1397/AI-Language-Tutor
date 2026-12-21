@@ -232,6 +232,13 @@ class Project:
         from .ai import clean, key
 
         ko = self.ai_cache()
+        if meta["lang"] == "ja":
+            from . import yomi
+
+            if yomi.available():
+                progress("일본어 읽기 보정 (Sudachi)")
+                for s in sentences:
+                    s["yomi"] = yomi.readings(s["text"])
         for s in sentences:
             if key(s["text"]) in ko:
                 s["ko"] = clean(ko[key(s["text"])])

@@ -238,9 +238,57 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- 읽기 보정 (학습팩의 Sudachi 읽기)
+  // yomi: {s: Sudachi 조각, u: UniDic 조각}  조각 = [시작, 끝, "ひらがな", "품사"]
+  // kuromoji 단어 하나를 조각과 가나로 빈틈없이 덮을 수 있으면 그 분석기의 읽기 후보가 된다.
+  // kuromoji · Sudachi · UniDic 세 읽기 중 둘 이상 같은 것, 셋 다 다르면 Sudachi.
+  const HAS_KANJI = /[\u3400-\u9fff\uf900-\ufaff々〆]/;
+  const toKata = (s) => s.replace(/[\u3041-\u3096]/g, (h) => String.fromCharCode(h.charCodeAt(0) + 0x60));
+  const VERBAL = ["動詞", "形容詞", "助動詞"];
+  function candidate(t, a, b, sentence, spans) {
+    if (!spans || !spans.length) return null;
+    if (spans.some((y) => y[0] < b && y[1] > a && (y[0] < a || y[1] > b))) return null; // 단어 경계를 가로지름
+    const parts = spans.filter((y) => y[0] >= a && y[1] <= b);
+    if (!parts.length) return null;
+    // 활용어는 같은 계열로 분석했을 때만 (泣き出さ 를 泣き+出+さん 으로 본 경우 등은 버림)
+    if ((t.pos === "動詞" || t.pos === "形容詞") && parts.some((y) => !VERBAL.includes(y[3]))) return null;
+    let r = "", i = a;
+    while (i < b) {
+      const y = parts.find((p) => p[0] === i);
+      if (y) { r += y[2]; i = y[1]; continue; }
+      if (HAS_KANJI.test(sentence[i])) return null;
+      r += LT.kataToHira(sentence[i]);
+      i++;
+    }
+    return r || null;
+  }
+  // 첫 글자의 탁음만 다르면(帰り かえり/がえり, 連濁) 같은 읽기로 본다
+  const unvoice = (s) => s.normalize("NFD").replace(/[\u3099\u309a]/g, "").normalize("NFC");
+  const sameButRendaku = (x, y) => x !== y && x.slice(1) === y.slice(1) && unvoice(x[0]) === unvoice(y[0]);
+  function applyYomi(raw, sentence, yomi) {
+    if (!yomi) return 0;
+    if (Array.isArray(yomi)) yomi = { s: yomi };
+    let pos = 0, fixed = 0;
+    for (const t of raw) {
+      const a = pos, b = pos + t.surface_form.length;
+      pos = b;
+      if (t._counter || !HAS_KANJI.test(t.surface_form)) continue;
+      const k = LT.kataToHira(t.reading || "");
+      const s = candidate(t, a, b, sentence, yomi.s);
+      const u = candidate(t, a, b, sentence, yomi.u);
+      let pick = k;
+      if (s && (s === u || (s !== k && u !== k))) pick = s;      // Sudachi 가 UniDic 과 같거나, 셋 다 다름
+      else if (u && u !== k && !s) pick = u;                     // Sudachi 후보가 없을 때만 UniDic 단독
+      if (k && pick !== k && sameButRendaku(pick, k)) pick = k;  // 연탁은 kuromoji(문맥) 유지
+      if (pick && pick !== k) { t.reading = toKata(pick); fixed++; }
+    }
+    return fixed;
+  }
+
   // ---------------------------------------------------------------- 문장 분석
-  function analyze(sentence) {
+  function analyze(sentence, yomi) {
     const raw = mergeCounters(tokenizer.tokenize(sentence));
+    applyYomi(raw, sentence, yomi);
     const tokens = raw.map((t) => {
       const reading = t.reading && t.reading !== "*" ? LT.kataToHira(t.reading) : "";
       return {

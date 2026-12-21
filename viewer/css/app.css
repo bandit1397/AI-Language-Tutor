@@ -210,3 +210,9 @@ main { padding: 16px 20px 60px; max-width: 1500px; margin: 0 auto; }
 .pr-choices button.wrong { background: #fde8e6; border-color: #c0392b; }
 .pr-note { background: #f6f0ff; padding: 8px 12px; border-radius: 8px; color: #4a3570; }
 button.rec.on { background: #c0392b; color: #fff; }
+
+/* 읽기 고치기 */
+button.link { border: none; background: none; color: #3b6fd8; padding: 0 4px; font-size: 12px; cursor: pointer; text-decoration: underline; }
+.fix-box { margin-top: 6px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 13px; }
+.fix-box .fix-in { width: 9em; font-size: 15px; padding: 2px 6px; }
+.fix-box .fix-cand { font-size: 13px; padding: 1px 8px; }
