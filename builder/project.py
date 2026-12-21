@@ -224,7 +224,11 @@ class Project:
 
         from . import gemini
 
-        cache = self.gemini_cache() if gemini.enabled() else self.ai_cache()
+        if gemini.enabled():
+            g = self.gemini_cache()
+            return sum(1 for s in self.sentences() if ai._worth(s["text"]) and
+                       (ai.key(s["text"]) not in g or "lite" in g[ai.key(s["text"])].get("model", "")))
+        cache = self.ai_cache()
         return sum(1 for s in self.sentences() if ai.key(s["text"]) not in cache and ai._worth(s["text"]))
 
     # ------------------------------------------------------------ 음성

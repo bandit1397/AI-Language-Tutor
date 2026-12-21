@@ -44,7 +44,7 @@ def enabled() -> bool:
     return bool(api_key()) and os.environ.get("LT_AI", "").lower() != "local"
 
 
-def _request(method: str, path: str, body: dict | None = None, timeout: float = 120) -> dict:
+def _request(method: str, path: str, body: dict | None = None, timeout: float = 300) -> dict:
     req = urllib.request.Request(API + path, data=json.dumps(body).encode("utf-8") if body is not None else None,
                                  method=method, headers={"Content-Type": "application/json", "x-goog-api-key": api_key()})
     try:
@@ -59,16 +59,36 @@ def _request(method: str, path: str, body: dict | None = None, timeout: float = 
         elif e.code == 403:
             detail = "이 키로는 Gemini 를 쓸 수 없습니다 (키 제한 또는 권한). AI Studio 에서 새 키를 만들어 보세요. " + detail[:200]
         raise GeminiError(f"HTTP {e.code}: {detail}") from e
+    except TimeoutError as e:
+        raise GeminiError("HTTP 504: 응답 시간 초과") from e
     except (urllib.error.URLError, OSError) as e:
+        if "timed out" in str(e):
+            raise GeminiError("HTTP 504: 응답 시간 초과") from e
         raise GeminiError(f"Gemini 에 연결할 수 없습니다 (인터넷 확인): {e}") from e
 
 
-@lru_cache(maxsize=1)
+_fallback = [0]   # 과부하로 아래 버전으로 내려간 횟수
+
+
 def model() -> str:
-    """쓸 모델: LT_GEMINI_MODEL, 없으면 목록에서 가장 새 'flash' (정식판 우선)"""
+    c = candidates()
+    return c[min(_fallback[0], len(c) - 1)]
+
+
+def _model_cache_clear() -> None:
+    candidates.cache_clear()
+    _fallback[0] = 0
+
+
+model.cache_clear = _model_cache_clear  # type: ignore[attr-defined]
+
+
+@lru_cache(maxsize=1)
+def candidates() -> list[str]:
+    """쓸 모델 순서: LT_GEMINI_MODEL, 없으면 정식 'flash' 를 새 것부터 (과부하면 다음 것)"""
     m = os.environ.get("LT_GEMINI_MODEL", "").strip()
     if m:
-        return m if m.startswith("models/") else "models/" + m
+        return [m if m.startswith("models/") else "models/" + m]
     names = []
     page = ""
     for _ in range(5):
@@ -77,18 +97,19 @@ def model() -> str:
         page = r.get("nextPageToken", "")
         if not page:
             break
-    bad = re.compile(r"lite|image|tts|audio|live|embed|vision|thinking|exp|learnlm|robotics|computer|native")
+    bad = re.compile(r"lite|image|tts|audio|live|embed|vision|thinking|exp|learnlm|robotics|computer|native|omni|preview|latest")
 
     def ver(n: str) -> tuple:
         v = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
         return ("preview" not in n, float(v.group(1)) if v else 0, "latest" not in n)
 
-    flash = [n for n in names if "flash" in n and not bad.search(n)]
-    if not flash:
-        flash = [n for n in names if "flash" in n]
-    if not flash:
+    flash = sorted([n for n in names if "flash" in n and not bad.search(n)], key=ver, reverse=True)[:4]
+    # 마지막 수단: 가벼운 flash-lite (품질은 낮지만 붐빌 때도 대개 응답함). 나중에 다시 실행하면 flash 로 다시 만든다
+    bad_lite = re.compile(r"image|tts|audio|live|embed|preview|latest|omni")
+    lite = sorted([n for n in names if "flash-lite" in n and not bad_lite.search(n)], key=ver, reverse=True)[:1]
+    if not flash and not lite:
         raise GeminiError("쓸 수 있는 Gemini flash 모델을 찾지 못했습니다. LT_GEMINI_MODEL 로 지정하세요.")
-    return sorted(flash, key=ver)[-1]
+    return flash + lite
 
 
 def check() -> str:
@@ -153,17 +174,33 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
         "contents": [{"role": "user", "parts": [{"text": user}]}],
         "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "responseSchema": _schema(lang)},
     }
-    for attempt in range(6):
+    busy = 0
+    for attempt in range(12):
         wait = MIN_INTERVAL - (time.time() - _last[0])
         if wait > 0:
             time.sleep(wait)
         _last[0] = time.time()
         try:
-            r = _request("POST", f"/{model()}:generateContent", body)
+            r = _request("POST", f"/{model()}:generateContent", body, timeout=180)
         except GeminiError as e:
             msg = str(e)
-            if "HTTP 429" in msg or "HTTP 503" in msg or "HTTP 500" in msg:
+            if "HTTP 404" in msg and _fallback[0] < len(candidates()) - 1:  # 새 사용자에게 막힌 모델
+                _fallback[0] += 1
+                continue
+            if "HTTP 503" in msg or "HTTP 504" in msg:   # 과부하·시간 초과 → 두 번째부터 아래 버전 모델로
+                busy += 1
+                if (busy >= 2 or "HTTP 504" in msg) and _fallback[0] < len(candidates()) - 1:
+                    _fallback[0] += 1
+                    busy = 0
+                    print(f"\n  Gemini 과부하 → {model().split('/')[-1]} 로 바꿉니다")
+                time.sleep(5)
+                continue
+            if "HTTP 429" in msg or "HTTP 500" in msg:
                 if "PerDay" in msg or "per day" in msg.lower():
+                    if _fallback[0] < len(candidates()) - 1:   # 하루 한도는 모델마다 따로 → 다음 모델
+                        _fallback[0] += 1
+                        print(f"\n  오늘 한도 소진 → {model().split('/')[-1]} 로 바꿉니다")
+                        continue
                     raise GeminiError("Gemini 무료 등급의 오늘 사용 한도를 다 썼습니다. 내일 다시 실행하면 이어서 합니다.") from e
                 m = re.search(r'"retryDelay":\s*"(\d+)', msg)
                 time.sleep(int(m.group(1)) + 2 if m else 20 * (attempt + 1))
@@ -181,7 +218,10 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
         if len(sents) > 1:  # 개수가 안 맞으면 반씩
             h = len(sents) // 2
             return _generate(lang, sents[:h], context) + _generate(lang, sents[h:], sents[h - 1])
-    raise GeminiError("Gemini 응답을 받지 못했습니다 (여러 번 다시 시도함).")
+    if len(sents) > 1:  # 묶음이 크면 작게 나눠 한 번 더
+        h = len(sents) // 2
+        return _generate(lang, sents[:h], context) + _generate(lang, sents[h:], sents[h - 1])
+    raise GeminiError("Gemini 가 지금 붐벼서 응답을 받지 못했습니다. 잠시 뒤(또는 내일) 다시 실행하면 남은 문장만 이어서 합니다.")
 
 
 def _u16(s: str) -> int:
@@ -216,7 +256,8 @@ def analyze_sentences(sentences: list[dict], lang: str, cache: dict, save, progr
     """cache: {key: {ko, grammar, yomi, ocr, model}}  — 없는 문장만 보낸다."""
     from .ai import _worth, clean, key
 
-    todo = [s for s in sentences if key(s["text"]) not in cache and _worth(s["text"])]
+    todo = [s for s in sentences if _worth(s["text"]) and
+            (key(s["text"]) not in cache or "lite" in cache[key(s["text"])].get("model", ""))]  # lite 결과는 다시
     if not todo:
         return cache
     m = check()
@@ -241,7 +282,7 @@ def analyze_sentences(sentences: list[dict], lang: str, cache: dict, save, progr
                         for x in r.get("ocr", []) if x.get("wrong") and x.get("wrong") != x.get("right")
                         and str(x.get("wrong")) in s["text"]][:3],
                 "yomi": yomi_spans(s["text"], r.get("yomi", [])) if lang == "ja" else [],
-                "model": m.split("/")[-1],
+                "model": model().split("/")[-1],
             }
         save(cache)
         done += len(g)

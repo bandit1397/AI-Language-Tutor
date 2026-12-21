@@ -144,7 +144,7 @@ def _run_ai(proj) -> None:
             proj.run_ai(progress=_progress)
         except (AIError, gemini.GeminiError) as e:
             print(f"\n{e}")
-            return
+            print("지금까지 받은 결과로 학습팩을 만듭니다.")
         print()
     else:
         print("모든 문장에 AI 해석이 이미 있습니다.")
