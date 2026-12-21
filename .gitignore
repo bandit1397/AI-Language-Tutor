@@ -7,3 +7,5 @@ dist/
 # 교재 촬영본·학습팩은 저작권 때문에 절대 올리지 않음
 packs/
 *.pdf
+__pycache__/
+*.pyc
