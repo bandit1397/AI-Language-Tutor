@@ -25,7 +25,7 @@ from .config import LT_HOME
 
 API = "https://generativelanguage.googleapis.com/v1beta"
 KEY_FILE = LT_HOME / "gemini_api_key.txt"   # 저장소 밖 (D:\LanguageTutor)
-BATCH = 12                                  # 한 번에 보내는 문장 수
+BATCH = 30                                  # 한 번에 보내는 최대 문장 수 (쪽 단위로 묶는다)
 MIN_INTERVAL = 7.0                          # 요청 사이 최소 간격(초) — 무료 등급 분당 한도 여유
 
 
@@ -241,6 +241,9 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
                 raise
             if "HTTP 503" in msg or "HTTP 504" in msg:   # 과부하·시간 초과 → 바로 다음 모델
                 busy += 1
+                if len(sents) > 6 and busy >= max(1, sum("lite" not in c for c in candidates())):  # 정식 모델이 다 붐비면 lite 로 가기 전에 반으로 나눠 보낸다
+                    h = len(sents) // 2
+                    return _generate(lang, sents[:h], context) + _generate(lang, sents[h:], sents[h - 1])
                 if len(candidates()) > 1:
                     _next_model("Gemini 과부하" if "503" in msg else "응답 시간 초과", tried, spent)
                 # 후보를 한 바퀴 다 돌았으면 조금 길게 쉰다
@@ -314,7 +317,7 @@ def analyze_sentences(sentences: list[dict], lang: str, cache: dict, save, progr
     m = check()
     groups: list[list[dict]] = []
     for s in todo:
-        if groups and groups[-1][-1]["para"] == s["para"] and len(groups[-1]) < BATCH \
+        if groups and groups[-1][-1]["page"] == s["page"] and len(groups[-1]) < BATCH \
                 and sentences.index(s) == sentences.index(groups[-1][-1]) + 1:
             groups[-1].append(s)
         else:

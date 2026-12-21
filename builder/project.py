@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import PACK_LONG_SIDE, PACKS, WORK
-from .ocr import _ends_sentence, analyze_layout, recognize, split_sentences
+from .ocr import _ends_sentence, analyze_layout, continues, recognize, split_sentences
 from .pages import count_pages, iter_pages, resize_for_pack
 
 PACK_FORMAT = 1
@@ -154,12 +154,17 @@ class Project:
             lay = self.layout(n)
             if not lay:
                 continue
+            auto = not lay.get("reviewed")  # 검수에서 직접 고친 쪽은 그대로 둔다
             for r in lay["rows"]:
                 t = (r.get("text") or "").strip()
                 if not r.get("keep") or not t:
                     continue
                 kind = r.get("kind", "text")
-                if r.get("br") or not paras or kind == "title" or paras[-1]["kind"] == "title":
+                br = r.get("br")
+                if br and auto and paras and kind == "text" == paras[-1]["kind"] \
+                        and continues(paras[-1]["chunks"][-1][1], t):
+                    br = False  # 예전에 OCR 한 쪽: 문장 중간 줄바꿈은 문단 나누기가 아니다
+                if br or not paras or kind == "title" or paras[-1]["kind"] == "title":
                     paras.append({"kind": kind, "chunks": [(n, t)]})
                 else:
                     prev = paras[-1]["chunks"][-1][1]

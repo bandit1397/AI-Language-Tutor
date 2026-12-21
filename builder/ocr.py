@@ -115,6 +115,15 @@ def _ends_sentence(text: str) -> bool:
     return bool(t) and t[-1] in TERMINATORS
 
 
+ITEM_START = re.compile(r"^\s*(?:\d{1,3}\s*[.．、)）]|[（(]\d{1,3}[)）]|[①-⑳]|[・•●○◆■□▶]|第\d)")
+
+
+def continues(prev_text: str, text: str) -> bool:
+    """앞 줄이 문장 중간(、 나 글자)에서 끝났고 이 줄이 항목 번호로 시작하지 않으면 같은 문단이다.
+    (후리가나 줄이 끼어 줄 간격이 넓어 보이거나, 줄이 짧아 보여도 문단을 나누지 않는다)"""
+    return bool(prev_text.strip()) and not _ends_sentence(prev_text) and not ITEM_START.match(text)
+
+
 def _merge_line(parts: list[dict]) -> dict:
     parts = sorted(parts, key=lambda p: p["x0"])
     text = ""
@@ -349,7 +358,8 @@ def analyze_layout(boxes: list[dict], width: int, height: int, lang: str,
             else:
                 prev_short = prev["x1"] < right - 1.5 * href
                 wide_gap = (r["y0"] - prev["y1"]) > max(1.6 * gap_ref, gap_ref + 0.8 * href)
-                br = r["indent"] or outdent or prev_short or wide_gap
+                br = (r["indent"] or outdent or prev_short or wide_gap) \
+                    and not (r["kind"] == "text" and continues(prev["text"], r["text"]))
             r["br"] = bool(br)
             prev = r
         if col:
