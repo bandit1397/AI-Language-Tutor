@@ -137,6 +137,12 @@
   function parseNumber(s) {
     s = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/,/g, "");
     if (/^\d+$/.test(s)) return +s;
+    // 500万, 1億2000万 처럼 아라비아 숫자 + 万·億
+    if (/^(\d+[億万]?)+$/.test(s) && /[億万]/.test(s)) {
+      let total = 0;
+      for (const [, d, u] of s.matchAll(/(\d+)([億万]?)/g)) total += +d * (u === "億" ? 1e8 : u === "万" ? 1e4 : 1);
+      return total;
+    }
     if (!/^[〇零一二三四五六七八九十百千万億]+$/.test(s)) return null;
     let total = 0, section = 0, cur = 0;
     for (const c of s) {
@@ -280,8 +286,8 @@
       let pick = k;
       if (s && (s === u || (s !== k && u !== k))) pick = s;      // Sudachi 가 UniDic 과 같거나, 셋 다 다름
       else if (u && u !== k && !s) pick = u;                     // Sudachi 후보가 없을 때만 UniDic 단독
-      if (k && pick !== k && sameButRendaku(pick, k)) pick = k;  // 연탁은 kuromoji(문맥) 유지
       if (g && g.length >= t.surface_form.length / 2) pick = g; // Gemini 읽기 (지나치게 짧은 답은 버림)
+      if (k && pick !== k && sameButRendaku(pick, k)) pick = k;  // 연탁 차이(ふるさと帰り がえり)는 kuromoji(문맥) 유지
       if (pick && pick !== k) { t.reading = toKata(pick); fixed++; }
     }
     return fixed;
