@@ -81,6 +81,32 @@ def cmd_new(a) -> None:
     print(f"\n완료: {proj.meta['pages']}쪽, {time.time() - t0:.0f}초 · 작업 ID {proj.id}")
     if not a.no_review:
         serve(proj)
+    if a.no_ai:
+        return
+    n = proj.ai_missing()
+    if not n:
+        return
+    if a.ai or (not a.no_review and _ask(
+            f"\nAI 한국어 해석을 만들까요? {n}문장, 약 {max(1, round(n * 20 / 60))}분 (Y/n): ", "y").lower().startswith("y")):
+        _run_ai(proj)
+
+
+def _run_ai(proj) -> None:
+    from .ai import AIError
+
+    n = proj.ai_missing()
+    if n:
+        print(f"AI 한국어 해석: {n}문장 (문장당 15~25초. 창을 닫아도 다음에 다시 실행하면 이어서 합니다)")
+        try:
+            proj.run_ai(progress=_progress)
+        except AIError as e:
+            print(f"\n{e}")
+            return
+        print()
+    else:
+        print("모든 문장에 AI 해석이 이미 있습니다.")
+    r = proj.build_pack(progress=_progress)
+    print(f"\n학습팩(해석 포함): {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
 
 
 def cmd_review(a) -> None:
@@ -93,6 +119,10 @@ def cmd_pack(a) -> None:
     proj = _pick_project(a.id)
     r = proj.build_pack(progress=_progress)
     print(f"\n학습팩: {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+
+
+def cmd_ai(a) -> None:
+    _run_ai(_pick_project(a.id))
 
 
 def cmd_ocr(a) -> None:
@@ -139,6 +169,8 @@ def main(argv=None) -> None:
     p.add_argument("--title")
     p.add_argument("--no-review", action="store_true")
     p.add_argument("--ocr", action="store_true", help="디지털 PDF 라도 PDF 글자 대신 OCR 사용")
+    p.add_argument("--ai", action="store_true", help="묻지 않고 AI 한국어 해석까지 만들기")
+    p.add_argument("--no-ai", action="store_true", help="AI 해석을 만들지 않기")
     p.set_defaults(fn=cmd_new)
     p = sub.add_parser("review", help="검수 화면 열기")
     p.add_argument("id", nargs="?")
@@ -148,6 +180,9 @@ def main(argv=None) -> None:
     p = sub.add_parser("pack", help="학습팩 만들기")
     p.add_argument("id", nargs="?")
     p.set_defaults(fn=cmd_pack)
+    p = sub.add_parser("ai", help="AI 한국어 해석 만들고 학습팩 다시 만들기 (Ollama)")
+    p.add_argument("id", nargs="?")
+    p.set_defaults(fn=cmd_ai)
     p = sub.add_parser("ocr", help="OCR 다시 하기")
     p.add_argument("id", nargs="?")
     p.add_argument("--force", action="store_true")

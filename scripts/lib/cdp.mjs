@@ -77,7 +77,7 @@ export async function launch({ port = 9333, width = 1500, height = 1000 } = {}) 
       ws.close();
       proc.kill();
       await sleep(500);
-      fs.rmSync(profile, { recursive: true, force: true, maxRetries: 3 });
+      try { fs.rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }); } catch { /* Chrome 이 아직 파일을 잡고 있으면 임시 폴더는 남겨 둔다 */ }
     },
   };
   return page;

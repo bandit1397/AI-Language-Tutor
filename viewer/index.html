@@ -56,6 +56,7 @@
       <label title="읽기를 가리고, 단어에 마우스를 올리거나 누르면 보입니다"><input type="checkbox" id="opt-practice"> 읽기 가리기(연습)</label>
       <label id="wrap-tone"><input type="checkbox" id="opt-tone" checked> 성조 색</label>
       <label id="wrap-structure"><input type="checkbox" id="opt-structure" checked> 문장 구조</label>
+      <label title="끄면 해석이 흐리게 가려지고, 누르면 보입니다 (스스로 해석해 보는 연습)"><input type="checkbox" id="opt-ko" checked> 한국어 해석</label>
       <label>글자 크기 <input type="range" id="opt-size" min="16" max="40" step="2"></label>
       <label>말하기 속도 <input type="range" id="opt-rate" min="0.5" max="1.5" step="0.1"> <output id="rate-out"></output></label>
       <span class="voice" id="voice-status"></span>
@@ -95,6 +96,8 @@
       <li>단어를 누르면 오른쪽에 읽기, 품사, 활용, 사전 뜻, 한자 정보(한국 훈음 포함)가 나옵니다.</li>
       <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 간격 반복으로 외웁니다.</li>
       <li><b>읽기 가리기(연습)</b>를 켜면 후리가나·병음을 가리고 스스로 읽어 본 뒤 확인할 수 있습니다.</li>
+      <li>학습팩에는 문장마다 <b>해석</b>(집 PC의 AI가 만든 한국어 번역)이 들어 있습니다. <b>한국어 해석</b>을 끄면 흐리게 가려지고, 누르면 보입니다. AI 번역이라 고유명사·숫자가 틀릴 수 있습니다.</li>
+      <li>문장 아래 보라색 단추는 문장에 나온 <b>문형</b>(～につれて, 虽然…但是… 등)입니다. 누르면 뜻과 설명이 나옵니다.</li>
     </ol>
     <h3>문장 구조 색 (일본어)</h3>
     <p class="legend">
@@ -106,7 +109,7 @@
       <span class="chunk role-conn"><span class="role-label">연결</span></span>
       <span class="chunk role-pred"><span class="role-label">서술어</span></span>
     </p>
-    <p>문장 구조는 조사와 품사를 바탕으로 한 규칙 분석이라 복잡한 문장에서는 틀릴 수 있습니다. 3단계에서 AI 분석이 추가됩니다.</p>
+    <p>문장 구조는 조사와 품사를 바탕으로 한 규칙 분석이라 복잡한 문장에서는 틀릴 수 있습니다.</p>
     <h3>성조 색 (중국어)</h3>
     <p class="legend tones"><span class="t1">1성 mā</span> <span class="t2">2성 má</span> <span class="t3">3성 mǎ</span> <span class="t4">4성 mà</span> <span class="t0">경성 ma</span></p>
     <p>병음은 실제로 읽는 성조 변화(不·一, 3성 연속)를 반영합니다. 사전에 적힌 원래 성조는 단어 정보에 따로 표시합니다.</p>
@@ -132,6 +135,7 @@
 <script src="js/han.js"></script>
 <script src="js/ja.js"></script>
 <script src="js/zh.js"></script>
+<script src="js/patterns.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

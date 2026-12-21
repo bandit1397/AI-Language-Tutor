@@ -181,6 +181,30 @@ class Project:
                 out.append({"id": f"s{len(out) + 1:04d}", "page": page, "para": pi, "kind": p["kind"], "text": s})
         return out
 
+    # ------------------------------------------------------------ AI 해석
+    @property
+    def ai_path(self) -> Path:
+        return self.dir / "ai.json"
+
+    def ai_cache(self) -> dict:
+        return (_read(self.ai_path) if self.ai_path.exists() else {}).get("ko", {})
+
+    def run_ai(self, progress: Callable[[str], None] = print) -> int:
+        from . import ai
+
+        sents = self.sentences()
+        cache = self.ai_cache()
+        before = len(cache)
+        save = lambda c: _write(self.ai_path, {"model": ai.MODEL, "ko": c})  # noqa: E731
+        ai.translate_sentences(sents, self.meta["lang"], cache, save, progress)
+        return len(cache) - before
+
+    def ai_missing(self) -> int:
+        from . import ai
+
+        cache = self.ai_cache()
+        return sum(1 for s in self.sentences() if ai.key(s["text"]) not in cache and ai._worth(s["text"]))
+
     # ------------------------------------------------------------ 학습팩
     def build_pack(self, progress: Callable[[str], None] = print) -> dict:
         meta = self.meta
@@ -194,6 +218,12 @@ class Project:
             w, h = resize_for_pack(self.page_image(n), dest / f"p{n:03d}.jpg", PACK_LONG_SIDE)
             pages.append({"n": n, "img": f"p{n:03d}.jpg", "w": w, "h": h})
         sentences = self.sentences()
+        from .ai import clean, key
+
+        ko = self.ai_cache()
+        for s in sentences:
+            if key(s["text"]) in ko:
+                s["ko"] = clean(ko[key(s["text"])])
         pack = {
             "format": PACK_FORMAT, "id": self.id, "title": meta["title"], "lang": meta["lang"],
             "created": meta["created"], "built": datetime.now().isoformat(timespec="seconds"),

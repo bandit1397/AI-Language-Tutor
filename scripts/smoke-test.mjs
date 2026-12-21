@@ -60,6 +60,7 @@ try {
         title: document.querySelector('#pack-title').textContent, info: document.querySelector('#pack-info').textContent,
         lang: document.querySelector('#lang-switch .on').dataset.lang,
         pages: [...document.querySelectorAll('.page-head')].map(h => h.textContent.trim()),
+        ko: document.querySelectorAll('.ko-line').length, patterns: document.querySelectorAll('.pat').length,
         first: document.querySelector('.sent .line').innerText.replace(/\\n/g,'').slice(0, 40),
       }))()`);
       console.log("[pack]", JSON.stringify(info));

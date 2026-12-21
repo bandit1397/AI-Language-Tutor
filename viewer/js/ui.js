@@ -11,7 +11,7 @@
   };
 
   const settings = Object.assign(
-    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, size: 24, rate: 0.9, packId: null },
+    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, ko: true, size: 24, rate: 0.9, packId: null },
     LT.store.get("settings", {})
   );
   const saveSettings = () => LT.store.set("settings", settings);
@@ -37,11 +37,13 @@
     root.classList.toggle("practice", settings.practice);
     root.classList.toggle("tone-on", settings.tone);
     root.classList.toggle("no-structure", !settings.structure);
+    root.classList.toggle("ko-hidden", !settings.ko);
     document.documentElement.style.setProperty("--fs", settings.size + "px");
     $("#opt-reading").checked = settings.reading;
     $("#opt-practice").checked = settings.practice;
     $("#opt-tone").checked = settings.tone;
     $("#opt-structure").checked = settings.structure;
+    $("#opt-ko").checked = settings.ko;
     $("#opt-size").value = settings.size;
     $("#opt-rate").value = settings.rate;
     $("#rate-out").textContent = settings.rate.toFixed(1) + "배";
@@ -111,7 +113,7 @@
       await engine().load((m) => busy(m));
       busy("문장 분석 중…");
       await nextFrame();
-      state.analyses = LT.splitSentences(text).map((s) => engine().analyze(s));
+      state.analyses = LT.splitSentences(text).map((s) => withPatterns(engine().analyze(s)));
       state.sel = null;
       renderSentences();
       renderDetail();
@@ -157,7 +159,7 @@
       busy("문장 분석 중…");
       await nextFrame();
       state.analyses = pack.sentences.map((s) => {
-        const a = Object.assign(engine().analyze(s.text), { page: s.page, para: s.para, kind: s.kind, sid: s.id });
+        const a = Object.assign(withPatterns(engine().analyze(s.text)), { page: s.page, para: s.para, kind: s.kind, sid: s.id, ko: s.ko || "" });
         if (s.kind === "title") a.chunks = null; // 제목에는 문장 성분 표시를 하지 않음
         return a;
       });
@@ -209,6 +211,12 @@
     return `<span class="${cls}"${attrs}>${rubyHTML(t.ruby)}</span>`;
   }
 
+  // 문형 사전(patterns.js) 결과를 분석에 붙인다
+  function withPatterns(a) {
+    a.patterns = LT.patterns ? LT.patterns.find(settings.lang, a.text) : [];
+    return a;
+  }
+
   function renderSentences() {
     const box = $("#sentences");
     if (!state.analyses.length) {
@@ -237,16 +245,25 @@
       } else {
         line = a.tokens.map((t, ti) => tokHTML(t, si, ti)).join("");
       }
-      const notes = a.notes.length
-        ? `<dl class="notes" hidden>${a.notes.map((n) => `<dt lang="${LANG_ATTR[settings.lang]}">${esc(n.title)}</dt><dd>${esc(n.body)}</dd>`).join("")}</dl>`
+      const la = LANG_ATTR[settings.lang];
+      const pats = a.patterns || [];
+      const nNotes = pats.length + a.notes.length;
+      const notes = nNotes
+        ? `<dl class="notes" hidden>${pats.map((p) => `<dt class="pat-dt"><span lang="${la}">${esc(p.p)}</span> <span class="lv">${esc(p.lv)}</span> — ${esc(p.ko)}</dt><dd>${esc(p.ex)} <span class="pat-src" lang="${la}">「${esc(p.text)}」</span></dd>`).join("")}
+            ${a.notes.map((n) => `<dt lang="${la}">${esc(n.title)}</dt><dd>${esc(n.body)}</dd>`).join("")}</dl>`
         : "";
+      const chips = pats.length
+        ? `<div class="pats">${pats.map((p) => `<button class="pat" data-s="${si}" title="${esc(p.ko)} · ${esc(p.ex)}"><span lang="${la}">${esc(p.p)}</span><small>${esc(p.lv)}</small></button>`).join("")}</div>`
+        : "";
+      const ko = a.ko ? `<p class="ko-line" title="AI 해석 (집 PC 의 로컬 AI 가 만든 번역입니다. 틀릴 수 있어요)"><span class="ko-tag">해석</span>${esc(a.ko)}</p>` : "";
       return `${head}<article class="sent${cont}${title}" data-s="${si}">
         <div class="sent-head">
           <span class="num">${si + 1}</span>
           <button class="btn-play" data-s="${si}" ${hasVoice ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
-          ${a.notes.length ? `<button class="btn-notes" data-s="${si}">문법 노트 ${a.notes.length}</button>` : ""}
+          ${nNotes ? `<button class="btn-notes" data-s="${si}">문법 노트 ${nNotes}</button>` : ""}
         </div>
-        <div class="line" lang="${LANG_ATTR[settings.lang]}">${line}</div>
+        <div class="line" lang="${la}">${line}</div>
+        ${ko}${chips}
         ${notes}
       </article>`;
     }).join("");
@@ -492,6 +509,7 @@
     opt("#opt-practice", "practice");
     opt("#opt-tone", "tone");
     opt("#opt-structure", "structure");
+    opt("#opt-ko", "ko");
     opt("#opt-size", "size", (el) => +el.value);
     opt("#opt-rate", "rate", (el) => +el.value);
 
@@ -506,6 +524,10 @@
         speak(state.analyses[+play.dataset.s].text, () => art.classList.remove("playing"));
         return;
       }
+      const kl = e.target.closest(".ko-line");
+      if (kl) { kl.classList.toggle("reveal"); return; }
+      const pc = e.target.closest(".pat");
+      if (pc) { const dl = pc.closest(".sent").querySelector(".notes"); dl.hidden = false; return; }
       const nb = e.target.closest(".btn-notes");
       if (nb) { const dl = nb.closest(".sent").querySelector(".notes"); dl.hidden = !dl.hidden; return; }
       const ph = e.target.closest("[data-photo]");

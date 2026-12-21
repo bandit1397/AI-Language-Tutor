@@ -170,3 +170,15 @@ main { padding: 16px 20px 60px; max-width: 1500px; margin: 0 auto; }
 .spinner { width: 32px; height: 32px; margin: 0 auto 10px; border: 3px solid #ddd; border-top-color: var(--accent); border-radius: 50%; animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .error { color: var(--t1); }
+
+/* 3단계: AI 해석 · 문형 */
+.ko-line { margin: 6px 0 0; font-size: 15px; color: #2b3a55; line-height: 1.6; cursor: pointer; }
+.ko-tag { display: inline-block; font-size: 11px; color: #fff; background: #6b7fa8; border-radius: 6px; padding: 0 6px; margin-right: 6px; vertical-align: 1px; }
+.ko-hidden .ko-line:not(.reveal) { filter: blur(5px); user-select: none; }
+.ko-hidden .ko-line:not(.reveal) .ko-tag { filter: none; }
+.pats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pat { font-size: 13px; padding: 1px 8px; border: 1px solid #d9c9f0; background: #f6f0ff; color: #5a3d8a; border-radius: 12px; cursor: pointer; }
+.pat small { margin-left: 4px; color: #9a83c0; font-size: 11px; }
+.notes .pat-dt { color: #5a3d8a; }
+.notes .lv { font-size: 11px; color: #9a83c0; font-weight: 400; }
+.notes .pat-src { color: #888; font-size: 13px; }
