@@ -171,8 +171,9 @@ def cmd_ai(a) -> None:
 def _clean_key(s: str) -> str:
     """붙여 넣은 글에서 키만: 제어 문자·공백·따옴표 제거"""
     s = "".join(c for c in (s or "") if c.isprintable() and not c.isspace()).strip("'\"")
-    m = re.search(r"AIza[0-9A-Za-z_\-]{30,}", s)
-    return m.group(0) if m else s
+    if ":" in s and not s.startswith("AIza"):  # "key: xxxx" 처럼 붙여 넣은 경우
+        s = s.rsplit(":", 1)[-1]
+    return s
 
 
 def _clipboard() -> str:
@@ -209,8 +210,9 @@ def cmd_gemini_key(a) -> None:
     if not k:
         print("키를 찾지 못했습니다. 키를 다시 복사한 뒤 이 창을 다시 실행하세요.")
         return
-    if not re.fullmatch(r"AIza[0-9A-Za-z_\-]{30,}", k):
-        print(f"Gemini API 키 모양이 아닙니다 (AIza 로 시작하는 39자 정도여야 함, 지금 {len(k)}자). 저장하지 않았습니다.")
+    # 키 형식은 구글이 바꿀 수 있으므로(AIza… 외의 새 형식) 길이·글자만 보고, 맞는지는 실제 연결로 확인한다
+    if not (20 <= len(k) <= 300 and k.isascii() and re.fullmatch(r"[0-9A-Za-z_\-.~+/=]+", k)):
+        print(f"API 키로 보이지 않습니다 ({len(k)}자). 키를 다시 복사한 뒤 이 창을 다시 실행하세요. 저장하지 않았습니다.")
         return
     print(f"키 확인: {k[:6]}…{k[-4:]} ({len(k)}자)")
     f.parent.mkdir(parents=True, exist_ok=True)
