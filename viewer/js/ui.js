@@ -325,6 +325,7 @@
       </article>`;
     }).join("");
     updateVoice();
+    LT.practice && LT.practice.reset();
   }
 
   // ---------------------------------------------------------------- 단어 상세
@@ -382,7 +383,7 @@
     }
     box.innerHTML = html;
     box.querySelector(".btn-play-word")?.addEventListener("click", () => speak(t.surface));
-    box.querySelector(".btn-add")?.addEventListener("click", () => addVocab(t, a.text, entries));
+    box.querySelector(".btn-add")?.addEventListener("click", () => addVocab(t, a.text, entries, a));
   }
 
   function kanjiCard(k, lang) {
@@ -410,12 +411,11 @@
   }
 
   // ---------------------------------------------------------------- 단어장 (간단한 간격 반복; 5단계에서 FSRS 로 교체)
-  const INTERVAL_DAYS = [0, 1, 3, 7, 14, 30, 60, 120];
   const vocab = () => LT.store.get("vocab", []);
   const saveVocab = (v) => { LT.store.set("vocab", v); updateCounts(); };
   const inVocab = (lang, word) => vocab().some((v) => v.lang === lang && v.word === word);
 
-  function addVocab(t, sentence, entries) {
+  function addVocab(t, sentence, entries, a) {
     const v = vocab();
     if (v.some((x) => x.lang === settings.lang && x.word === t.base)) return;
     let reading, meaning;
@@ -428,7 +428,8 @@
     }
     const ko = LT.han.koreanWord(t.base);
     if (ko) meaning = `[${ko.reading}] ` + meaning;
-    v.push({ id: Date.now() + Math.random().toString(36).slice(2, 6), lang: settings.lang, word: t.base, reading, meaning, sentence, box: 0, due: Date.now(), added: Date.now() });
+    v.push({ id: Date.now() + Math.random().toString(36).slice(2, 6), lang: settings.lang, word: t.base, reading, meaning, sentence, box: 0, due: Date.now(), added: Date.now(),
+      ko: (a && a.ko) || "", audio: a && a.audio && state.pack ? `packs/${state.pack.id}/${a.audio}` : "" });
     saveVocab(v);
     renderDetail();
   }
@@ -446,7 +447,7 @@
     $("#vocab-body").innerHTML = list.length
       ? list.map((x) => `<tr>
           <td class="w" lang="${la}">${esc(x.word)}</td><td lang="${la}">${esc(x.reading)}</td><td>${esc(x.meaning)}</td>
-          <td class="s" lang="${la}">${esc(x.sentence)}</td><td>${x.box}단계</td>
+          <td class="s" lang="${la}">${esc(x.sentence)}</td><td>${x.due <= Date.now() ? "오늘" : LT.srs.label(x.due - Date.now()) + " 후"}</td>
           <td><button data-del="${esc(x.id)}">삭제</button></td></tr>`).join("")
       : `<tr><td colspan="6" class="empty">아직 단어가 없습니다. 읽기 화면에서 단어를 누르고 ＋ 단어장을 누르세요.</td></tr>`;
   }
@@ -508,22 +509,24 @@
       <div class="ctx" lang="${la}">${revealed ? ctx : ""}</div>
       ${revealed
         ? `<div class="back"><div class="rd" lang="${la}">${esc(c.reading)}</div><div class="mn">${esc(c.meaning)}</div></div>
+           ${c.ko ? `<p class="pr-ko"><span class="ko-tag">해석</span>${esc(c.ko)}</p>` : ""}
+           <div class="row grades">
+             ${[[1, "모름"], [2, "어려움"], [3, "알았음"], [4, "쉬움"]].map(([g, name]) =>
+               `<button data-grade="${g}" class="${g === 3 ? "primary" : ""}">${name}<small>${LT.srs.label(LT.srs.preview(c, g).due - Date.now())} 후</small></button>`).join("")}
+           </div>
            <div class="row">
-             <button data-grade="0">모름 (다시)</button>
-             <button data-grade="1">애매함</button>
-             <button class="primary" data-grade="2">알았음</button>
+             ${c.audio ? `<button class="btn-play-ex">▶ 예문 듣기</button>` : ""}
              <button class="btn-play-quiz" ${LT.speech.voiceFor(settings.lang) ? "" : "disabled"}>▶ 발음</button>
            </div>`
         : `<p class="hint">읽기와 뜻을 떠올린 뒤 확인하세요.</p><div class="row"><button class="primary" id="btn-reveal">정답 보기</button></div>`}
-      <div class="stat">남은 복습 ${due.length}개 · 이 단어 ${c.box}단계</div></div>`;
+      <div class="stat">남은 복습 ${due.length}개${LT.srs.recallNow(c) != null ? ` · 지금 기억하고 있을 확률 약 ${LT.srs.recallNow(c)}%` : " · 새 단어"}</div>
+      <p class="hint">단축키: Space = 정답 보기, 1~4 = 평가</p></div>`;
   }
   function gradeQuiz(g) {
     const v = vocab();
     const c = v.find((x) => x.id === quizCard.id);
     if (!c) return;
-    if (g === 0) { c.box = 0; c.due = Date.now() + 10 * 60 * 1000; }
-    else if (g === 1) { c.box = Math.max(1, c.box); c.due = Date.now() + INTERVAL_DAYS[c.box] * 86400000; }
-    else { c.box = Math.min(c.box + 1, INTERVAL_DAYS.length - 1); c.due = Date.now() + INTERVAL_DAYS[c.box] * 86400000; }
+    LT.srs.grade(c, g); // FSRS: 기억 정도에 맞춰 다음 복습 날짜
     saveVocab(v);
     quizCard = null;
     renderQuiz();
@@ -549,6 +552,7 @@
       if (settings.view === "vocab") renderVocab();
       if (settings.view === "quiz") renderQuiz();
       if (settings.view === "library") renderLibrary();
+      if (settings.view === "practice") LT.practice.render();
     });
     $("#btn-analyze").addEventListener("click", analyzeInput);
     $("#btn-sample").addEventListener("click", () => { $("#input").value = SAMPLES[settings.lang]; analyzeInput(); });
@@ -614,10 +618,21 @@
     });
     $("#quiz").addEventListener("click", (e) => {
       if (e.target.id === "btn-reveal") return renderQuiz(true);
-      if (e.target.dataset.grade != null) return gradeQuiz(+e.target.dataset.grade);
+      const gb = e.target.closest("[data-grade]");
+      if (gb) return gradeQuiz(+gb.dataset.grade);
       if (e.target.classList.contains("btn-play-quiz") && quizCard) speak(quizCard.word);
+      if (e.target.classList.contains("btn-play-ex") && quizCard) { player.src = quizCard.audio; player.playbackRate = settings.rate; player.play().catch(() => {}); }
     });
+    document.addEventListener("keydown", (e) => {
+      if (settings.view !== "quiz" || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+      if (e.key === " " && $("#btn-reveal")) { e.preventDefault(); renderQuiz(true); }
+      else if (/^[1-4]$/.test(e.key) && document.querySelector("#quiz [data-grade]")) gradeQuiz(+e.key);
+    });
+    LT.practice.bind();
   }
+
+  // 연습 화면(practice.js)이 쓰는 것
+  LT.app = { state, settings, LANG_ATTR, speakSentence, rubyHTML };
 
   // ---------------------------------------------------------------- 시작
   bind();
@@ -632,6 +647,7 @@
   if (settings.view === "vocab") renderVocab();
   if (settings.view === "quiz") renderQuiz();
   if (settings.view === "library") renderLibrary();
+  if (settings.view === "practice") settings.view = "read"; // 연습은 문장을 불러온 뒤에
   if (settings.packId) openPack(settings.packId);
   else if ($("#input").value.trim()) analyzeInput();
 })(window.LT);

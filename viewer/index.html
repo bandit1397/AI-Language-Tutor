@@ -19,6 +19,7 @@
     <button data-view="read">읽기</button>
     <button data-view="vocab">단어장 <span class="count" id="vocab-count"></span></button>
     <button data-view="quiz">복습 <span class="count due" id="due-count"></span></button>
+    <button data-view="practice">연습</button>
     <button data-view="help">도움말</button>
   </nav>
 </header>
@@ -89,6 +90,18 @@
     <div id="quiz"></div>
   </section>
 
+  <!-- 연습 -->
+  <section id="view-practice" class="view" hidden>
+    <div class="row" id="practice-modes">
+      <h2>연습</h2>
+      <button data-mode="dictation" class="on">받아쓰기</button>
+      <button data-mode="cloze">빈칸 시험</button>
+      <button data-mode="shadowing">섀도잉 녹음</button>
+      <span class="hint">열려 있는 학습팩(또는 읽기 화면의 본문) 문장으로 연습합니다.</span>
+    </div>
+    <div id="practice"></div>
+  </section>
+
   <!-- 도움말 -->
   <section id="view-help" class="view help" hidden>
     <h2>사용 방법</h2>
@@ -96,7 +109,8 @@
       <li>위에서 <b>日本語 / 中文</b>를 고릅니다.</li>
       <li><b>본문 입력</b>에 문장을 붙여넣거나 텍스트 파일(.txt, UTF-8)을 열고 <b>분석하기</b>를 누릅니다.</li>
       <li>단어를 누르면 오른쪽에 읽기, 품사, 활용, 사전 뜻, 한자 정보(한국 훈음 포함)가 나옵니다.</li>
-      <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 간격 반복으로 외웁니다.</li>
+      <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 외웁니다. 정답을 본 뒤 <b>모름·어려움·알았음·쉬움</b>으로 평가하면, 기억이 흐려질 즈음(기억률 90%)에 다시 묻도록 날짜를 정합니다 (FSRS 방식). 학습팩에서 모은 단어는 예문 음성과 해석도 함께 나옵니다.</li>
+      <li><b>연습</b> 탭: <b>받아쓰기</b>(듣고 적으면 틀린 글자 표시, 일본어는 히라가나로 써도 됨), <b>빈칸 시험</b>(조사·문형·단어 4지선다, 숫자키 1~4), <b>섀도잉 녹음</b>(원음 → 내 목소리 번갈아 듣기, 마이크 필요, 녹음은 저장하지 않음).</li>
       <li><b>읽기 가리기(연습)</b>를 켜면 후리가나·병음을 가리고 스스로 읽어 본 뒤 확인할 수 있습니다.</li>
       <li>학습팩에는 문장마다 <b>해석</b>(집 PC의 AI가 만든 한국어 번역)이 들어 있습니다. <b>한국어 해석</b>을 끄면 흐리게 가려지고, 누르면 보입니다. AI 번역이라 고유명사·숫자가 틀릴 수 있습니다.</li>
       <li>음성 MP3가 들어 있는 학습팩은 이 PC에 음성이 없어도 <b>▶ 듣기</b>와 <b>▶ 전체 듣기</b>가 됩니다. <b>반복</b>을 2~3회로 하면 문장마다 되풀이해 따라 말하기(섀도잉) 연습을 할 수 있습니다. 속도는 <b>말하기 속도</b>로 조절합니다.</li>
@@ -142,6 +156,8 @@
 <script src="js/ja.js"></script>
 <script src="js/zh.js"></script>
 <script src="js/patterns.js"></script>
+<script src="js/srs.js"></script>
+<script src="js/practice.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>

@@ -182,3 +182,31 @@ main { padding: 16px 20px 60px; max-width: 1500px; margin: 0 auto; }
 .notes .pat-dt { color: #5a3d8a; }
 .notes .lv { font-size: 11px; color: #9a83c0; font-weight: 400; }
 .notes .pat-src { color: #888; font-size: 13px; }
+
+/* 5단계: 복습 평가 · 연습 */
+.grades button { display: inline-flex; flex-direction: column; align-items: center; min-width: 76px; }
+.grades button small { font-size: 11px; opacity: .75; }
+#practice-modes button.on { background: var(--ink, #222); color: #fff; }
+.pr-nav { display: flex; gap: 10px; align-items: center; margin: 10px 0; font-size: 14px; }
+.pr-score { margin-left: auto; color: #555; }
+.pr-card h3 { margin: 0 0 6px; }
+.pr-card textarea { width: 100%; font-size: 22px; padding: 8px; margin: 8px 0; box-sizing: border-box; }
+.pr-ko { color: #2b3a55; font-size: 15px; margin: 6px 0; }
+.pr-diff { font-size: 24px; letter-spacing: .05em; line-height: 1.8; margin-top: 10px; }
+.d-ok { color: #1f7a35; }
+.d-miss { color: #c0392b; text-decoration: underline wavy; background: #fde8e6; }
+.d-extra { color: #999; text-decoration: line-through; }
+.pr-pct { font-weight: 700; font-size: 18px; }
+.pr-pct.good { color: #1f7a35; } .pr-pct.mid { color: #b9770e; } .pr-pct.bad { color: #c0392b; }
+.pr-answer { font-size: 20px; color: #333; }
+.pr-sentence { font-size: 26px; line-height: 2.2; }
+.pr-sentence.big { font-size: 28px; }
+.pr-sentence rt { font-size: .45em; color: #666; }
+.pr-sentence .blank { display: inline-block; min-width: 2.5em; border-bottom: 2px solid #5a3d8a; color: transparent; }
+.pr-sentence b.right { color: #1f7a35; } .pr-sentence b.wrong { color: #c0392b; }
+.pr-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 10px 0; }
+.pr-choices button { font-size: 20px; padding: 10px; text-align: left; }
+.pr-choices button.right { background: #e3f4e8; border-color: #1f7a35; }
+.pr-choices button.wrong { background: #fde8e6; border-color: #c0392b; }
+.pr-note { background: #f6f0ff; padding: 8px 12px; border-radius: 8px; color: #4a3570; }
+button.rec.on { background: #c0392b; color: #fff; }
