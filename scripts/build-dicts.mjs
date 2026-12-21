@@ -147,6 +147,17 @@ function buildHan(unihanDir, hanjaFile, kanjidic, cedict) {
     if (k === "kRSUnicode") get(ch).rs = v.split(" ")[0];
   });
 
+  // OCR 교정용: 구자체 → 신자체 (齡 → 齢). 신자체가 상용·인명용 한자이고 구자체는 아닐 때만.
+  const shinjitai = {};
+  for (const [ch, u] of Object.entries(info)) {
+    if (!u.kJapaneseOldVariant || !kanjidic[ch]?.[4]) continue;
+    for (const old of u.kJapaneseOldVariant) if (!kanjidic[old]?.[4]) shinjitai[old] = ch;
+  }
+  const bdir = path.join(ROOT, "builder", "data");
+  fs.mkdirSync(bdir, { recursive: true });
+  fs.writeFileSync(path.join(bdir, "ja_shinjitai.json"), JSON.stringify(shinjitai, null, 0) + "\n");
+  console.log(`  builder/data/ja_shinjitai.json  ${Object.keys(shinjitai).length}자`);
+
   // 한국어 훈음 (libhangul hanja.txt: "학:學:배울 학")
   const hun = {};
   const koWords = {};

@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Callable
 
 from .config import PACK_LONG_SIDE, PACKS, WORK
-from .ocr import TERMINATORS, CLOSERS, analyze_layout, recognize, split_sentences
+from .ocr import _ends_sentence, analyze_layout, recognize, split_sentences
 from .pages import count_pages, iter_pages, resize_for_pack
 
 PACK_FORMAT = 1
@@ -46,19 +46,26 @@ class Project:
     # ------------------------------------------------------------ 생성·목록
     @classmethod
     def create(cls, inputs: list[Path], lang: str, title: str, progress: Callable[[str], None] = print) -> "Project":
-        pid = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + lang
+        base = datetime.now().strftime("%Y%m%d-%H%M%S")
+        pid, k = f"{base}-{lang}", 2
+        while (WORK / pid).exists():
+            pid, k = f"{base}{k}-{lang}", k + 1
         d = WORK / pid
         (d / "pages").mkdir(parents=True)
         (d / "layout").mkdir()
         total = count_pages(inputs)
         n = 0
-        for img in iter_pages(inputs):
+        text_pages = []
+        for img, text_boxes in iter_pages(inputs):
             n += 1
             progress(f"페이지 이미지 준비 {n}/{total}")
             img.save(d / "pages" / f"p{n:03d}.jpg", "JPEG", quality=90)
+            if text_boxes:
+                _write(d / "pages" / f"p{n:03d}.text.json", text_boxes)
+                text_pages.append(n)
         _write(d / "meta.json", {
             "id": pid, "title": title, "lang": lang, "created": datetime.now().isoformat(timespec="seconds"),
-            "sources": [p.name for p in inputs], "pages": n,
+            "sources": [p.name for p in inputs], "pages": n, "text_layer_pages": text_pages,
         })
         return cls(pid)
 
@@ -87,17 +94,23 @@ class Project:
         return _read(p) if p.exists() else None
 
     # ------------------------------------------------------------ OCR
-    def run_ocr(self, force: bool = False, progress: Callable[[str], None] = print) -> None:
+    def run_ocr(self, force: bool = False, use_text_layer: bool = True, progress: Callable[[str], None] = print) -> None:
         from PIL import Image
 
         meta = self.meta
         for n in range(1, meta["pages"] + 1):
             if self.layout_path(n).exists() and not force:
                 continue
-            progress(f"글자 인식(OCR) {n}/{meta['pages']} 쪽")
+            text_json = self.dir / "pages" / f"p{n:03d}.text.json"
             with Image.open(self.page_image(n)) as img:
                 img.load()
-                lay = analyze_layout(recognize(img), img.width, img.height, meta["lang"])
+                if use_text_layer and text_json.exists():
+                    progress(f"PDF 글자 읽기 {n}/{meta['pages']} 쪽")
+                    boxes, source = _read(text_json), "pdf"
+                else:
+                    progress(f"글자 인식(OCR) {n}/{meta['pages']} 쪽")
+                    boxes, source = recognize(img), "ocr"
+                lay = analyze_layout(boxes, img.width, img.height, meta["lang"], image=img, source=source)
                 lay.update({"page": n, "w": img.width, "h": img.height, "reviewed": False})
             _write(self.layout_path(n), lay)
         self.link_pages()
@@ -192,13 +205,6 @@ class Project:
             encoding="utf-8")
         write_pack_index()
         return {"id": self.id, "dir": str(dest), "pages": len(pages), "sentences": len(sentences)}
-
-
-def _ends_sentence(text: str) -> bool:
-    t = text.rstrip()
-    while t and t[-1] in CLOSERS:
-        t = t[:-1]
-    return bool(t) and t[-1] in TERMINATORS
 
 
 def write_pack_index() -> list[dict]:

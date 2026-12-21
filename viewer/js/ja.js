@@ -130,9 +130,117 @@
     return notes;
   }
 
+  // ---------------------------------------------------------------- 숫자 + 조수사 읽기 (12月 → じゅうにがつ, 1日 → ついたち, 3本 → さんぼん)
+  const DIGIT = ["", "いち", "に", "さん", "よん", "ご", "ろく", "なな", "はち", "きゅう"];
+  const KNUM = { "〇": 0, "零": 0, 一: 1, 二: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const KUNIT = { 十: 10, 百: 100, 千: 1000 };
+  function parseNumber(s) {
+    s = s.replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0)).replace(/,/g, "");
+    if (/^\d+$/.test(s)) return +s;
+    if (!/^[〇零一二三四五六七八九十百千万億]+$/.test(s)) return null;
+    let total = 0, section = 0, cur = 0;
+    for (const c of s) {
+      if (c in KNUM) cur = KNUM[c];
+      else if (c in KUNIT) { section += (cur || 1) * KUNIT[c]; cur = 0; }
+      else { total += (section + cur) * (c === "万" ? 1e4 : 1e8); section = cur = 0; }
+    }
+    return total + section + cur;
+  }
+  function under10000(n) {
+    let r = "";
+    const th = Math.floor(n / 1000), hu = Math.floor(n / 100) % 10, te = Math.floor(n / 10) % 10, on = n % 10;
+    if (th) r += ({ 1: "せん", 3: "さんぜん", 8: "はっせん" })[th] || DIGIT[th] + "せん";
+    if (hu) r += ({ 1: "ひゃく", 3: "さんびゃく", 6: "ろっぴゃく", 8: "はっぴゃく" })[hu] || DIGIT[hu] + "ひゃく";
+    if (te) r += (te === 1 ? "" : DIGIT[te]) + "じゅう";
+    if (on) r += DIGIT[on];
+    return r;
+  }
+  function numReading(n) {
+    if (n === 0) return "ぜろ";
+    let r = "";
+    const oku = Math.floor(n / 1e8), man = Math.floor(n / 1e4) % 1e4, rest = n % 1e4;
+    if (oku) r += under10000(oku) + "おく";
+    if (man) r += under10000(man) + "まん";
+    return r + under10000(rest);
+  }
+  // 조수사: [기본 읽기, 종류]  p=は행(ぷ/ぼ) k=か행 s=さ행 t=た행 b=그대로
+  const COUNTERS = {
+    年: ["ねん", "b"], 月: ["がつ", "b"], 日: ["にち", "b"], 時: ["じ", "b"], 人: ["にん", "b"], 円: ["えん", "b"],
+    分: ["ふん", "p"], 本: ["ほん", "p"], 杯: ["はい", "p"], 匹: ["ひき", "p"], 分間: ["ふんかん", "p"],
+    回: ["かい", "k"], 個: ["こ", "k"], 階: ["かい", "k"], ヶ月: ["かげつ", "k"], か月: ["かげつ", "k"], カ月: ["かげつ", "k"], 課: ["か", "k"], 軒: ["けん", "k"],
+    冊: ["さつ", "s"], 歳: ["さい", "s"], 才: ["さい", "s"], 週間: ["しゅうかん", "s"], 足: ["そく", "s"],
+    点: ["てん", "t"], 頭: ["とう", "t"], 通: ["つう", "t"],
+    時間: ["じかん", "b"], 年間: ["ねんかん", "b"], 日間: ["にちかん", "b"], 枚: ["まい", "b"], 台: ["だい", "b"],
+    名: ["めい", "b"], 番: ["ばん", "b"], 度: ["ど", "b"], 倍: ["ばい", "b"], 割: ["わり", "b"], 秒: ["びょう", "b"], 号: ["ごう", "b"],
+  };
+  const DAYS = { 1: "ついたち", 2: "ふつか", 3: "みっか", 4: "よっか", 5: "いつか", 6: "むいか", 7: "なのか", 8: "ようか", 9: "ここのか", 10: "とおか", 14: "じゅうよっか", 20: "はつか", 24: "にじゅうよっか" };
+  const GEM = { いち: "いっ", ろく: "ろっ", はち: "はっ", じゅう: "じゅっ", ひゃく: "ひゃっ" };
+  const P = { ふ: "ぷ", ほ: "ぽ", は: "ぱ", ひ: "ぴ" }, B = { ふ: "ぷ", ほ: "ぼ", は: "ば", ひ: "び" };
+
+  function counterReading(n, counter, isDate) {
+    if (counter === "日" && DAYS[n] && (isDate || n !== 1)) return DAYS[n];
+    if (counter === "日" && n === 1) return "いちにち";
+    if (counter === "人" && n === 1) return "ひとり";
+    if (counter === "人" && n === 2) return "ふたり";
+    if ((counter === "歳" || counter === "才") && n === 20) return "はたち";
+    const [base, type] = COUNTERS[counter];
+    // 마지막 구성 요소(일의 자리 숫자, じゅう, ひゃく …)에 소리 변화가 붙는다
+    let full = numReading(n), last = "";
+    for (const w of ["じゅう", "ひゃく", "びゃく", "ぴゃく", "せん", "ぜん", "まん", "おく", ...DIGIT.filter(Boolean)]) if (full.endsWith(w)) { last = w; break; }
+    let head = full.slice(0, full.length - last.length);
+    const d = n % 10;
+    if (type === "b") {
+      if (d === 4 && last === "よん" && ["年", "時", "円", "人", "時間", "年間"].includes(counter)) last = "よ";
+      if (d === 4 && last === "よん" && counter === "月") last = "し";
+      if (d === 7 && last === "なな" && ["月", "時"].includes(counter)) last = "しち";
+      if (d === 9 && last === "きゅう" && ["月", "時", "時間"].includes(counter)) last = "く";
+      return head + last + base;
+    }
+    const gem = GEM[last] && !(type !== "k" && last === "ろく");
+    if (type === "p") {
+      if (gem || last === "ろく") return head + (GEM[last] || "ろっ") + P[base[0]] + base.slice(1);
+      if (last.endsWith("ん") || last === "さん") {
+        const tbl = counter.startsWith("分") ? P : (last === "よん" ? null : B);
+        return head + last + (tbl ? tbl[base[0]] + base.slice(1) : base);
+      }
+      return head + last + base;
+    }
+    if (gem) return head + GEM[last] + base;
+    if (type === "k" && last === "さん" && (counter === "階" || counter === "軒")) return head + last + (counter === "階" ? "がい" : "げん");
+    return head + last + base;
+  }
+
+  // kuromoji 토큰 목록에서 [수사…][조수사] 를 한 토큰으로 합친다
+  function mergeCounters(raw) {
+    const out = [];
+    for (let i = 0; i < raw.length; i++) {
+      const t = raw[i];
+      if (t.pos === "名詞" && t.pos_detail_1 === "数") {
+        let j = i;
+        while (j < raw.length && raw[j].pos === "名詞" && raw[j].pos_detail_1 === "数") j++;
+        const c = raw[j];
+        const numStr = raw.slice(i, j).map((x) => x.surface_form).join("");
+        const n = parseNumber(numStr);
+        if (c && n != null && n > 0 && COUNTERS[c.surface_form]) {
+          const prevIsMonth = out.length && /月$/.test(out[out.length - 1].surface_form);
+          const reading = counterReading(n, c.surface_form, prevIsMonth || c.surface_form === "日" && /月/.test(raw[i - 1]?.surface_form || ""));
+          out.push({
+            surface_form: numStr + c.surface_form, pos: "名詞", pos_detail_1: "数", pos_detail_2: "助数詞",
+            basic_form: c.surface_form, reading: reading.replace(/[\u3041-\u3096]/g, (h) => String.fromCharCode(h.charCodeAt(0) + 0x60)),
+            conjugated_type: "*", conjugated_form: "*", _counter: { num: numStr, counter: c.surface_form },
+          });
+          i = j;
+          continue;
+        }
+      }
+      out.push(t);
+    }
+    return out;
+  }
+
   // ---------------------------------------------------------------- 문장 분석
   function analyze(sentence) {
-    const raw = tokenizer.tokenize(sentence);
+    const raw = mergeCounters(tokenizer.tokenize(sentence));
     const tokens = raw.map((t) => {
       const reading = t.reading && t.reading !== "*" ? LT.kataToHira(t.reading) : "";
       return {
@@ -140,7 +248,8 @@
         reading,
         ruby: furigana(t.surface_form, reading),
         pos: t.pos,
-        posKo: [G().jaPos[t.pos] || t.pos, G().jaPosDetail[t.pos_detail_1] || ""].filter(Boolean).join(" · "),
+        posKo: t._counter ? `수사 + 조수사 (${t._counter.num} + ${t._counter.counter})`
+          : [G().jaPos[t.pos] || t.pos, G().jaPosDetail[t.pos_detail_1] || ""].filter(Boolean).join(" · "),
         base: t.basic_form && t.basic_form !== "*" ? t.basic_form : t.surface_form,
         conj: t.conjugated_form && t.conjugated_form !== "*"
           ? `${G().jaConjType(t.conjugated_type)} · ${G().jaForm[t.conjugated_form] || t.conjugated_form}` : "",
@@ -183,5 +292,5 @@
     return jm.tags[code] || code;
   }
 
-  LT.ja = { load, analyze, lookup, furigana, speechLang: "ja-JP" };
+  LT.ja = { load, analyze, lookup, furigana, counterReading, speechLang: "ja-JP" };
 })(window.LT);

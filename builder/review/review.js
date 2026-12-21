@@ -68,7 +68,8 @@ function renderRows(focusId) {
   const show = $("#show-hidden").checked;
   const hidden = p.rows.filter((r) => !r.keep).length;
   $("#hidden-count").textContent = `(${hidden})`;
-  $("#page-label").textContent = `${p.n} / ${S.pages.length}쪽`;
+  $("#page-label").textContent = `${p.n} / ${S.pages.length}쪽` +
+    (p.source === "pdf" ? " · PDF 안의 글자 사용 (OCR 아님)" : "") + (p.columns > 1 ? ` · 단/칸 ${p.columns}개 감지` : "");
   $("#row-list").innerHTML = p.rows.map((r) => {
     const cls = ["row", r.keep ? "" : "off", !r.keep && !show ? "hide" : "", r.keep && r.br ? "para" : "", isLow(r) ? "low" : "", r.kind === "title" ? "title" : "", r.id === sel ? "sel" : ""].join(" ");
     const added = !r.ocr && !r.boxes.length;
@@ -79,6 +80,7 @@ function renderRows(focusId) {
       <span class="meta">
         <select class="kind" title="줄 종류">${Object.entries(KIND).map(([k, v]) => `<option value="${k}" ${k === r.kind ? "selected" : ""}>${v}</option>`).join("")}</select>
         <span class="score ${r.score < LOW ? "low" : ""}" title="인식 확신도">${Math.round(r.score * 100)}%</span>
+        ${r.fixes?.length ? `<span class="fix" title="OCR 자동 교정: ${esc(r.fixes.map(([a, b]) => a + "→" + b).join(", "))}&#10;원래 인식: ${esc(r.raw)}">교정 ${r.fixes.length}</span>` : ""}
         ${r.text !== r.ocr && !added ? `<button class="undo" title="OCR 원래 글자로 되돌리기">↺</button>` : ""}
         ${added ? `<button class="del" title="추가한 줄 지우기">✕</button>` : ""}
       </span></li>`;

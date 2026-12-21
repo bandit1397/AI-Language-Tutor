@@ -48,7 +48,8 @@ def serve(project: Project, open_browser: bool = True, port: int = 0) -> None:
                 for n in range(1, meta["pages"] + 1):
                     lay = project.layout(n) or {"rows": [], "w": 1, "h": 1}
                     pages.append({"n": n, "w": lay.get("w"), "h": lay.get("h"), "angle": lay.get("angle", 0),
-                                  "reviewed": lay.get("reviewed", False), "rows": lay["rows"]})
+                                  "reviewed": lay.get("reviewed", False), "source": lay.get("source", "ocr"),
+                                  "columns": lay.get("columns", 1), "rows": lay["rows"]})
                 return self._json({"meta": meta, "langName": LANG_NAMES.get(meta["lang"], meta["lang"]), "pages": pages})
             if path == "/api/sentences":
                 return self._json(project.sentences())

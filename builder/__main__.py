@@ -75,7 +75,9 @@ def cmd_new(a) -> None:
     t0 = time.time()
     proj = Project.create(files, lang, title, progress=_progress)
     print()
-    proj.run_ocr(progress=_progress)
+    if proj.meta.get("text_layer_pages") and not a.ocr:
+        print(f"디지털 PDF 입니다: {len(proj.meta['text_layer_pages'])}쪽은 OCR 대신 PDF 안의 글자를 그대로 씁니다. (--ocr 로 강제 OCR)")
+    proj.run_ocr(use_text_layer=not a.ocr, progress=_progress)
     print(f"\n완료: {proj.meta['pages']}쪽, {time.time() - t0:.0f}초 · 작업 ID {proj.id}")
     if not a.no_review:
         serve(proj)
@@ -95,7 +97,7 @@ def cmd_pack(a) -> None:
 
 def cmd_ocr(a) -> None:
     proj = _pick_project(a.id)
-    proj.run_ocr(force=a.force, progress=_progress)
+    proj.run_ocr(force=a.force, use_text_layer=not a.ocr, progress=_progress)
     print("\n완료")
 
 
@@ -136,6 +138,7 @@ def main(argv=None) -> None:
     p.add_argument("--lang", choices=["ja", "zh"])
     p.add_argument("--title")
     p.add_argument("--no-review", action="store_true")
+    p.add_argument("--ocr", action="store_true", help="디지털 PDF 라도 PDF 글자 대신 OCR 사용")
     p.set_defaults(fn=cmd_new)
     p = sub.add_parser("review", help="검수 화면 열기")
     p.add_argument("id", nargs="?")
@@ -148,6 +151,7 @@ def main(argv=None) -> None:
     p = sub.add_parser("ocr", help="OCR 다시 하기")
     p.add_argument("id", nargs="?")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--ocr", action="store_true", help="PDF 글자 대신 OCR 사용")
     p.set_defaults(fn=cmd_ocr)
     sub.add_parser("list", help="작업 목록").set_defaults(fn=cmd_list)
     p = sub.add_parser("delete-pack", help="viewer/packs 에서 학습팩 지우기")

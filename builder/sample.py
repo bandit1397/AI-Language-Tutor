@@ -74,8 +74,13 @@ def _draw_page(lines: list[str], lang: str, page_no: int, rng: random.Random) ->
             x += w
         y += line_h + (30 if title else 0)
     d.text((W / 2 - 10, H - 100), str(page_no), font=head, fill=(110, 110, 110))
+    return simulate_photo(img, rng)
 
-    # --- 휴대폰 촬영 흉내: 조명 얼룩, 기울기, 흐림, 노이즈
+
+def simulate_photo(img: Image.Image, rng: random.Random) -> Image.Image:
+    """휴대폰 촬영 흉내: 조명 얼룩, 기울기, 흐림, 노이즈."""
+    img = img.convert("RGB")
+    W, H = img.size
     shade = Image.linear_gradient("L").resize((W, H)).rotate(rng.uniform(20, 70), expand=False)
     img = Image.composite(img, Image.new("RGB", (W, H), (205, 200, 190)), shade.point(lambda v: 150 + v * 105 // 255))
     img = img.rotate(rng.uniform(-1.8, 1.8), resample=Image.BICUBIC, expand=True, fillcolor=(70, 66, 60))
