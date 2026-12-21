@@ -67,17 +67,61 @@ def _request(method: str, path: str, body: dict | None = None, timeout: float = 
         raise GeminiError(f"Gemini 에 연결할 수 없습니다 (인터넷 확인): {e}") from e
 
 
-_fallback = [0]   # 과부하로 아래 버전으로 내려간 횟수
+STATE_FILE = LT_HOME / "gemini_state.json"   # 마지막으로 잘 응답한 모델 (다음 실행은 그 모델부터)
+_fallback = [-1]  # 지금 쓰는 모델의 candidates() 위치 (-1 = 아직 안 정함)
+_spent: set[str] = set()  # 이번 실행에서 오늘 한도가 끝난 모델
+
+
+def _start_index() -> int:
+    c = candidates()
+    try:
+        good = json.loads(STATE_FILE.read_text(encoding="utf-8")).get("good", "")
+    except (OSError, ValueError):
+        good = ""
+    return c.index(good) if good in c else 0
 
 
 def model() -> str:
     c = candidates()
-    return c[min(_fallback[0], len(c) - 1)]
+    if _fallback[0] < 0:
+        _fallback[0] = _start_index()
+    return c[_fallback[0] % len(c)]
+
+
+def _next_model(why: str, tried: set[str], skip: set[str] = frozenset()) -> bool:
+    """아직 안 써 본 flash → (모두 써 봤으면) lite → (그것도 썼으면) 처음부터 다시. skip 은 오늘 한도가 끝난 모델.
+    더 쓸 모델이 없으면 False."""
+    c = candidates()
+    tried.add(model())
+    usable = [m for m in c if m not in skip]
+    if not usable:
+        return False
+    n = len(c)
+    order = [c[(_fallback[0] + k) % n] for k in range(1, n + 1)]
+    pick = next((m for m in order if m in usable and m not in tried and "lite" not in m), None) \
+        or next((m for m in order if m in usable and m not in tried), None)
+    if pick is None:  # 한 바퀴 다 돌았음 → 다시 처음(lite 아닌 것)부터
+        tried.clear()
+        pick = next((m for m in order if m in usable and "lite" not in m), usable[0])
+    _fallback[0] = c.index(pick)
+    print(f"\n  {why} → {pick.split('/')[-1]} 로 바꿉니다")
+    return True
+
+
+def _remember_good() -> None:
+    m = model()
+    if "lite" in m:   # lite 는 임시방편이라 기억하지 않는다
+        return
+    try:
+        STATE_FILE.write_text(json.dumps({"good": m, "at": time.strftime("%Y-%m-%d %H:%M")}), encoding="utf-8")
+    except OSError:
+        pass
 
 
 def _model_cache_clear() -> None:
     candidates.cache_clear()
-    _fallback[0] = 0
+    _fallback[0] = -1
+    _spent.clear()
 
 
 model.cache_clear = _model_cache_clear  # type: ignore[attr-defined]
@@ -85,10 +129,15 @@ model.cache_clear = _model_cache_clear  # type: ignore[attr-defined]
 
 @lru_cache(maxsize=1)
 def candidates() -> list[str]:
-    """쓸 모델 순서: LT_GEMINI_MODEL, 없으면 정식 'flash' 를 새 것부터 (과부하면 다음 것)"""
-    m = os.environ.get("LT_GEMINI_MODEL", "").strip()
-    if m:
-        return [m if m.startswith("models/") else "models/" + m]
+    """쓸 모델 순서.
+    LT_GEMINI_MODELS="gemini-3.6-flash,gemini-3.5-flash" 처럼 직접 정할 수 있다 (LT_GEMINI_MODEL 은 하나만).
+    기본: 정식 flash 최신 4개를 '오래된 것부터' → 마지막에 flash-lite.
+      가장 새 모델은 사용자가 몰려 과부하(503)·시간 초과가 잦고, 이 용도(문장 해석·문법)에서는 품질 차이가 작다.
+      과부하면 다음 모델로 넘어가고, 잘 응답한 모델은 기억해 다음 실행에서 그 모델부터 쓴다."""
+    ms = os.environ.get("LT_GEMINI_MODELS", "") or os.environ.get("LT_GEMINI_MODEL", "")
+    ms = [m.strip() for m in ms.split(",") if m.strip()]
+    if ms:
+        return [m if m.startswith("models/") else "models/" + m for m in ms]
     names = []
     page = ""
     for _ in range(5):
@@ -103,7 +152,7 @@ def candidates() -> list[str]:
         v = re.search(r"gemini-(\d+(?:\.\d+)?)", n)
         return ("preview" not in n, float(v.group(1)) if v else 0, "latest" not in n)
 
-    flash = sorted([n for n in names if "flash" in n and not bad.search(n)], key=ver, reverse=True)[:4]
+    flash = sorted([n for n in names if "flash" in n and not bad.search(n)], key=ver, reverse=True)[:4][::-1]
     # 마지막 수단: 가벼운 flash-lite (품질은 낮지만 붐빌 때도 대개 응답함). 나중에 다시 실행하면 flash 로 다시 만든다
     bad_lite = re.compile(r"image|tts|audio|live|embed|preview|latest|omni")
     lite = sorted([n for n in names if "flash-lite" in n and not bad_lite.search(n)], key=ver, reverse=True)[:1]
@@ -175,7 +224,8 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
         "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json", "responseSchema": _schema(lang)},
     }
     busy = 0
-    for attempt in range(12):
+    spent, tried = _spent, set()
+    for attempt in range(15):
         wait = MIN_INTERVAL - (time.time() - _last[0])
         if wait > 0:
             time.sleep(wait)
@@ -184,22 +234,22 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
             r = _request("POST", f"/{model()}:generateContent", body, timeout=180)
         except GeminiError as e:
             msg = str(e)
-            if "HTTP 404" in msg and _fallback[0] < len(candidates()) - 1:  # 새 사용자에게 막힌 모델
-                _fallback[0] += 1
-                continue
-            if "HTTP 503" in msg or "HTTP 504" in msg:   # 과부하·시간 초과 → 두 번째부터 아래 버전 모델로
+            if "HTTP 404" in msg and len(candidates()) > 1:  # 새 사용자에게 막힌 모델
+                spent.add(model())
+                if _next_model("쓸 수 없는 모델", tried, spent):
+                    continue
+                raise
+            if "HTTP 503" in msg or "HTTP 504" in msg:   # 과부하·시간 초과 → 바로 다음 모델
                 busy += 1
-                if (busy >= 2 or "HTTP 504" in msg) and _fallback[0] < len(candidates()) - 1:
-                    _fallback[0] += 1
-                    busy = 0
-                    print(f"\n  Gemini 과부하 → {model().split('/')[-1]} 로 바꿉니다")
-                time.sleep(5)
+                if len(candidates()) > 1:
+                    _next_model("Gemini 과부하" if "503" in msg else "응답 시간 초과", tried, spent)
+                # 후보를 한 바퀴 다 돌았으면 조금 길게 쉰다
+                time.sleep(30 if not tried else 3)
                 continue
             if "HTTP 429" in msg or "HTTP 500" in msg:
                 if "PerDay" in msg or "per day" in msg.lower():
-                    if _fallback[0] < len(candidates()) - 1:   # 하루 한도는 모델마다 따로 → 다음 모델
-                        _fallback[0] += 1
-                        print(f"\n  오늘 한도 소진 → {model().split('/')[-1]} 로 바꿉니다")
+                    spent.add(model())   # 하루 한도는 모델마다 따로 → 다음 모델
+                    if _next_model("오늘 한도 소진", tried, spent):
                         continue
                     raise GeminiError("Gemini 무료 등급의 오늘 사용 한도를 다 썼습니다. 내일 다시 실행하면 이어서 합니다.") from e
                 m = re.search(r'"retryDelay":\s*"(\d+)', msg)
@@ -214,6 +264,7 @@ def _generate(lang: str, sents: list[str], context: str) -> list[dict]:
             continue
         got = {it.get("n"): it for it in items if isinstance(it, dict)}
         if all(i + 1 in got for i in range(len(sents))):
+            _remember_good()
             return [got[i + 1] for i in range(len(sents))]
         if len(sents) > 1:  # 개수가 안 맞으면 반씩
             h = len(sents) // 2
