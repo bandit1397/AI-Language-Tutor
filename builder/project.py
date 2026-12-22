@@ -320,4 +320,7 @@ def write_pack_index() -> list[dict]:
             items.append({"id": p["id"], "title": p["title"], "lang": p["lang"], "built": p["built"],
                           "pages": len(p["pages"]), "sentences": len(p["sentences"])})
     (PACKS / "index.js").write_text("window.__LT_PACK_INDEX=" + json.dumps(items, ensure_ascii=False) + ";\n", encoding="utf-8")
+    notes = PACKS / "notes.js"  # 학습자 수정란 (학습 화면이 직접 쓴다) — 없을 때만 빈 파일을 만들고, 있으면 절대 건드리지 않는다
+    if not notes.exists():
+        notes.write_text('window.__LT_NOTES={"packs":{}};\n', encoding="utf-8")
     return items

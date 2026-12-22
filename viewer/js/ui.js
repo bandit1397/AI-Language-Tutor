@@ -15,7 +15,7 @@
     LT.store.get("settings", {})
   );
   const saveSettings = () => LT.store.set("settings", settings);
-  const state = { analyses: [], sel: null, pack: null };
+  const state = { analyses: [], sel: null, pack: null, noteMap: [], orphans: [] };
   const packIndex = () => window.__LT_PACK_INDEX || [];
 
   const engine = () => (settings.lang === "ja" ? LT.ja : LT.zh);
@@ -71,6 +71,7 @@
     applySettings();
     if (settings.view === "vocab") renderVocab();
     if (settings.view === "quiz") renderQuiz();
+    if (settings.view === "notes") renderNotes();
     if ($("#input").value.trim()) analyzeInput();
   }
 
@@ -221,6 +222,7 @@
         return a;
       });
       state.sel = null;
+      refreshNotes();
       renderSentences();
       renderDetail();
     } catch (e) {
@@ -237,6 +239,7 @@
 
   function closePack(reanalyze = true) {
     state.pack = null;
+    state.noteMap = [];
     settings.packId = null;
     saveSettings();
     state.analyses = [];
@@ -315,6 +318,63 @@
     renderDetail();
   }
 
+  // ---------------------------------------------------------------- 학습자 수정란 (문장마다)
+  function refreshNotes() {
+    if (!state.pack) { state.noteMap = []; state.orphans = []; return; }
+    const r = LT.notes.forPack(state.pack);
+    state.noteMap = r.map;
+    state.orphans = r.orphans;
+  }
+  const myKind = () => (LT.notes.home.on ? "home" : "local");
+  function noteButton(si) {
+    const n = state.noteMap[si] || {};
+    const has = n.home || n.local;
+    return `<button class="btn-note${has ? " has" : ""}" data-s="${si}" title="이 문장에 메모·수정 내용을 적어 둡니다">${has ? "📝 수정란" : "✎ 수정란"}</button>`;
+  }
+  function learnerHTML(si) {
+    const n = state.noteMap[si] || {};
+    const homeOn = LT.notes.home.on;
+    const mine = n[myKind()];
+    const block = (cls, tag, rec) => rec ? `<div class="lnote ${cls}"><span class="ln-tag">${tag}</span><div class="ln-body">${esc(rec.note)}</div></div>` : "";
+    return `<div class="learner" data-s="${si}">
+      ${block("home", "집 수정", n.home)}
+      ${block("local", homeOn ? "이 PC 메모" : "사무실 추가", n.local)}
+      <div class="ln-edit" hidden>
+        <div class="ln-where">${homeOn
+          ? "<b>집 수정</b>으로 저장 → viewer\\packs\\notes.js 파일에 기록되어 packs 폴더를 복사하면 사무실에서도 보입니다."
+          : "<b>사무실 추가</b>로 저장 → 이 PC 에만 저장됩니다 (단어장 백업에 포함). 집 PC 라면 「수정본」 탭에서 ‘이 PC는 집 PC’를 켜세요."}</div>
+        <textarea class="ln-in" rows="3" placeholder="GPT 발음, 고친 해석, 외울 점 등을 자유롭게 적으세요.">${esc(mine ? mine.note : "")}</textarea>
+        <div class="row">
+          <button class="primary ln-save">저장</button>
+          <button class="ln-cancel">닫기</button>
+          ${mine ? `<button class="ln-del">지우기</button>` : ""}
+          <span class="ln-msg hint"></span>
+        </div>
+      </div>
+    </div>`;
+  }
+  function redrawLearner(si, msg) {
+    const art = document.querySelector(`.sent[data-s="${si}"]`);
+    if (!art) return;
+    art.querySelector(".learner").outerHTML = learnerHTML(si);
+    art.querySelector(".btn-note").outerHTML = noteButton(si);
+    if (msg) {
+      const ed = art.querySelector(".ln-edit");
+      ed.hidden = false;
+      ed.querySelector(".ln-msg").textContent = msg;
+    }
+  }
+  async function saveLearner(si, text) {
+    const kind = myKind();
+    const s = state.pack.sentences[si];
+    const r = await LT.notes.save(kind, state.pack.id, s, text, (state.noteMap[si] || {})[kind]);
+    refreshNotes();
+    redrawLearner(si, r.msg);
+    countNotes();
+    const ed = document.querySelector(`.sent[data-s="${si}"] .ln-edit`);
+    if (ed && r.ok) setTimeout(() => { if (ed.isConnected) ed.hidden = true; }, 1500);
+  }
+
   function renderSentences() {
     const box = $("#sentences");
     if (!state.analyses.length) {
@@ -364,10 +424,12 @@
           <span class="num">${si + 1}</span>
           <button class="btn-play" data-s="${si}" ${hasVoice || a.audio ? "" : "disabled"} title="문장 듣기">▶ 듣기</button>
           ${nNotes ? `<button class="btn-notes" data-s="${si}">문법 노트 ${nNotes}</button>` : ""}
+          ${pack ? noteButton(si) : ""}
         </div>
         <div class="line" lang="${la}">${line}</div>
         ${ko}${ocr}${chips}
         ${notes}
+        ${pack ? learnerHTML(si) : ""}
       </article>`;
     }).join("");
     updateVoice();
@@ -517,7 +579,8 @@
   }
 
   function exportVocab() {
-    const data = { app: "offline-language-tutor", version: 1, exported: new Date().toISOString(), vocab: vocab(), yomiFix: yomiFix() };
+    const data = { app: "offline-language-tutor", version: 1, exported: new Date().toISOString(), vocab: vocab(), yomiFix: yomiFix(),
+      notesLocal: LT.store.get("notesLocal", {}), notesHome: LT.store.get("notesHome", {}) };
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], { type: "application/json" }));
     a.download = `단어장백업_${new Date().toISOString().slice(0, 10)}.json`;
@@ -538,6 +601,14 @@
         for (const x of incoming) if (x && x.word && x.lang && !keys.has(x.lang + "\u0000" + x.word)) { cur.push(x); added++; }
         saveVocab(cur);
         if (data.yomiFix && typeof data.yomiFix === "object") LT.store.set("yomiFix", Object.assign(yomiFix(), data.yomiFix));
+        for (const k of ["notesLocal", "notesHome"]) { // 수정란: 문장마다 더 최근 것을 남긴다
+          if (!data[k] || typeof data[k] !== "object") continue;
+          const cur = LT.store.get(k, {});
+          for (const [pid, m] of Object.entries(data[k])) for (const [t, r] of Object.entries(m || {}))
+            if (r && (!cur[pid] || !cur[pid][t] || (r.t || 0) > (cur[pid][t].t || 0))) (cur[pid] ||= {})[t] = r;
+          LT.store.set(k, cur);
+        }
+        if (state.pack) { refreshNotes(); renderSentences(); }
         renderVocab();
         alertInline(`${added}개 단어를 불러왔습니다.`);
       } catch (e) { alertInline("불러오기 실패: " + e.message); }
@@ -550,6 +621,91 @@
     p.textContent = msg;
     $("#view-vocab .row").appendChild(p);
     setTimeout(() => p.remove(), 4000);
+  }
+
+  // ---------------------------------------------------------------- 수정본 탭
+  function countNotes() {
+    let n = 0;
+    const home = LT.notes.all("home"), local = LT.notes.all("local");
+    const keys = new Set();
+    for (const o of [home, local]) for (const [pid, m] of Object.entries(o)) for (const r of Object.values(m)) keys.add(pid + "\u0000" + r.text);
+    n = keys.size;
+    $("#notes-count").textContent = n ? `(${n})` : "";
+  }
+  function notesStatus(msg) {
+    const homeOn = LT.notes.home.on;
+    $("#opt-homepc").checked = homeOn;
+    $("#home-tools").hidden = !homeOn;
+    $("#office-hint").hidden = homeOn;
+    if (msg != null) { $("#notes-status").textContent = msg; return; }
+    const p = LT.notes.pending();
+    $("#notes-status").textContent = !LT.notes.canWrite()
+      ? "이 브라우저는 파일에 직접 저장할 수 없습니다 → notes.js 내려받기 후 viewer\\packs 에 넣으세요."
+      : p ? `아직 파일에 저장하지 않은 수정 ${p}개 → 「지금 파일에 저장」` : "모든 집 수정이 notes.js 에 저장되어 있습니다.";
+  }
+  async function renderNotes() {
+    notesStatus();
+    countNotes();
+    const box = $("#notes-list");
+    const home = LT.notes.all("home"), local = LT.notes.all("local");
+    const idx = packIndex();
+    const pids = [...new Set([...Object.keys(home), ...Object.keys(local)])]
+      .filter((pid) => { const m = idx.find((p) => p.id === pid); return !m || m.lang === settings.lang; })
+      .sort((a, b) => ((idx.find((p) => p.id === b) || {}).built || "").localeCompare((idx.find((p) => p.id === a) || {}).built || ""));
+    if (!pids.length) {
+      box.innerHTML = `<p class="empty">아직 수정란에 적은 문장이 없습니다. 학습팩을 열고 문장의 <b>✎ 수정란</b>을 누르세요.</p>`;
+      return;
+    }
+    const la = LANG_ATTR[settings.lang];
+    const block = (cls, tag, rec) => rec ? `<div class="lnote ${cls}"><span class="ln-tag">${tag}</span><div class="ln-body">${esc(rec.note)}</div></div>` : "";
+    const localTag = LT.notes.home.on ? "이 PC 메모" : "사무실 추가";
+    let html = "";
+    for (const pid of pids) {
+      const meta = idx.find((p) => p.id === pid);
+      let pack = null;
+      if (meta) { try { await LT.loadScript(`packs/${pid}/pack.js`); pack = window.__LT_PACK?.[pid] || null; } catch { pack = null; } }
+      html += `<h3 class="notes-pack">${esc(meta ? meta.title : "(지워진 학습팩) " + pid)}</h3>`;
+      if (pack) {
+        const { map, orphans } = LT.notes.forPack(pack);
+        map.forEach((n, i) => {
+          if (!n.home && !n.local) return;
+          const s = pack.sentences[i];
+          html += `<article class="note-card">
+            <div class="sent-head"><span class="num">${i + 1}</span><span>${s.page}쪽</span>
+              ${s.audio ? `<button class="nc-play" data-pack="${esc(pid)}" data-audio="${esc(s.audio)}">▶ 듣기</button>` : ""}
+              <button class="nc-go" data-pack="${esc(pid)}" data-i="${i}">읽기에서 보기 · 고치기</button></div>
+            <div class="nc-text" lang="${la}">${esc(s.text)}</div>
+            ${s.ko ? `<p class="ko-line"><span class="ko-tag">해석</span>${esc(s.ko)}</p>` : ""}
+            ${block("home", "집 수정", n.home)}${block("local", localTag, n.local)}
+          </article>`;
+        });
+        for (const o of orphans) html += orphanCard(o, la, block, localTag);
+      } else {
+        for (const kind of ["home", "local"]) for (const r of Object.values((kind === "home" ? home : local)[pid] || {}))
+          html += orphanCard(Object.assign({ kind }, r), la, block, localTag);
+      }
+    }
+    box.innerHTML = html;
+  }
+  function orphanCard(o, la, block, localTag) {
+    return `<article class="note-card orphan">
+      <div class="sent-head"><span class="badge gray">문장을 찾지 못함</span><span class="hint">학습팩을 다시 만들며 문장이 바뀌었거나 지워졌습니다. 적은 내용은 그대로 남아 있습니다.</span></div>
+      <div class="nc-text" lang="${la}">${esc(o.text)}</div>
+      ${o.kind === "home" ? block("home", "집 수정", o) : block("local", localTag, o)}
+    </article>`;
+  }
+  async function gotoSentence(pid, i) {
+    if (!state.pack || state.pack.id !== pid) await openPack(pid);
+    settings.view = "read";
+    saveSettings();
+    applySettings();
+    const art = document.querySelector(`.sent[data-s="${i}"]`);
+    if (!art) return;
+    art.scrollIntoView({ block: "center" });
+    art.classList.add("flash");
+    setTimeout(() => art.classList.remove("flash"), 1600);
+    const ed = art.querySelector(".ln-edit");
+    if (ed) ed.hidden = false;
   }
 
   // ---------------------------------------------------------------- 복습
@@ -617,7 +773,23 @@
       if (settings.view === "vocab") renderVocab();
       if (settings.view === "quiz") renderQuiz();
       if (settings.view === "library") renderLibrary();
+      if (settings.view === "notes") renderNotes();
       if (settings.view === "practice") LT.practice.render();
+    });
+    $("#opt-homepc").addEventListener("change", (e) => {
+      LT.notes.home.on = e.target.checked;
+      notesStatus();
+      if (state.pack) { refreshNotes(); renderSentences(); }
+      renderNotes();
+    });
+    $("#btn-notes-folder").addEventListener("click", async () => { notesStatus("저장 중…"); const r = await LT.notes.writeFile(true); notesStatus(r.msg); });
+    $("#btn-notes-save").addEventListener("click", async () => { notesStatus("저장 중…"); const r = await LT.notes.writeFile(); notesStatus(r.msg); });
+    $("#btn-notes-download").addEventListener("click", () => LT.notes.download());
+    $("#notes-list").addEventListener("click", (e) => {
+      const go = e.target.closest(".nc-go");
+      if (go) return gotoSentence(go.dataset.pack, +go.dataset.i);
+      const pl = e.target.closest(".nc-play");
+      if (pl) { stopAll(); player.src = `packs/${pl.dataset.pack}/${pl.dataset.audio}`; player.playbackRate = settings.rate; player.play().catch(() => {}); }
     });
     $("#btn-analyze").addEventListener("click", analyzeInput);
     $("#btn-sample").addEventListener("click", () => { $("#input").value = SAMPLES[settings.lang]; analyzeInput(); });
@@ -649,6 +821,21 @@
         document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
         art.classList.add("playing");
         speakSentence(+play.dataset.s, () => art.classList.remove("playing"));
+        return;
+      }
+      const nbt = e.target.closest(".btn-note");
+      if (nbt) {
+        const ed = nbt.closest(".sent").querySelector(".ln-edit");
+        ed.hidden = !ed.hidden;
+        if (!ed.hidden) ed.querySelector("textarea").focus();
+        return;
+      }
+      const ln = e.target.closest(".learner");
+      if (ln) {
+        const si = +ln.dataset.s;
+        if (e.target.closest(".ln-save")) saveLearner(si, ln.querySelector(".ln-in").value);
+        else if (e.target.closest(".ln-del")) saveLearner(si, "");
+        else if (e.target.closest(".ln-cancel")) ln.querySelector(".ln-edit").hidden = true;
         return;
       }
       const kl = e.target.closest(".ko-line");
@@ -712,6 +899,8 @@
   if (settings.view === "vocab") renderVocab();
   if (settings.view === "quiz") renderQuiz();
   if (settings.view === "library") renderLibrary();
+  if (settings.view === "notes") renderNotes();
+  countNotes();
   if (settings.view === "practice") settings.view = "read"; // 연습은 문장을 불러온 뒤에
   if (settings.packId) openPack(settings.packId);
   else if ($("#input").value.trim()) analyzeInput();

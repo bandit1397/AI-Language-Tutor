@@ -16,6 +16,7 @@
   </div>
   <nav class="tabs" id="view-tabs">
     <button data-view="library">학습팩</button>
+    <button data-view="notes" title="수정란에 적은 문장만 모아 봅니다">수정본 <span class="count" id="notes-count"></span></button>
     <button data-view="read">읽기</button>
     <button data-view="vocab">단어장 <span class="count" id="vocab-count"></span></button>
     <button data-view="quiz">복습 <span class="count due" id="due-count"></span></button>
@@ -29,6 +30,25 @@
   <section id="view-library" class="view" hidden>
     <div class="row"><h2>학습팩</h2><span class="hint">집에서 만든 학습팩(viewer/packs 폴더)이 여기에 나옵니다.</span></div>
     <div id="library" class="library"></div>
+  </section>
+
+  <!-- 수정본 -->
+  <section id="view-notes" class="view" hidden>
+    <div class="row">
+      <h2>수정본</h2>
+      <span class="hint">읽기 화면의 <b>✎ 수정란</b>에 적은 문장만 모아 보여 줍니다.</span>
+    </div>
+    <div class="notes-setup" id="notes-setup">
+      <label><input type="checkbox" id="opt-homepc"> 이 PC는 <b>집 PC</b> (수정란을 viewer\packs\notes.js 파일에 저장해 사무실로 가져감)</label>
+      <div class="row" id="home-tools">
+        <button id="btn-notes-folder">저장 폴더 다시 고르기</button>
+        <button id="btn-notes-save">지금 파일에 저장</button>
+        <button id="btn-notes-download" title="파일에 직접 저장이 안 될 때: 내려받은 notes.js 를 viewer\packs 폴더에 넣으세요">notes.js 내려받기</button>
+        <span class="hint" id="notes-status"></span>
+      </div>
+      <p class="hint" id="office-hint">사무실 PC: 집에서 쓴 <b>집 수정</b>은 보기만 하고, 여기서 쓴 <b>사무실 추가</b>는 이 PC 에만 저장됩니다 (단어장 → 백업 파일에 포함).</p>
+    </div>
+    <div id="notes-list" class="notes-list"></div>
   </section>
 
   <!-- 읽기 -->
@@ -111,6 +131,9 @@
       <li>단어를 누르면 오른쪽에 읽기, 품사, 활용, 사전 뜻, 한자 정보(한국 훈음 포함)가 나옵니다.</li>
       <li><b>＋ 단어장</b>으로 모은 단어는 <b>복습</b> 탭에서 외웁니다. 정답을 본 뒤 <b>모름·어려움·알았음·쉬움</b>으로 평가하면, 기억이 흐려질 즈음(기억률 90%)에 다시 묻도록 날짜를 정합니다 (FSRS 방식). 학습팩에서 모은 단어는 예문 음성과 해석도 함께 나옵니다.</li>
       <li><b>연습</b> 탭: <b>받아쓰기</b>(듣고 적으면 틀린 글자 표시, 일본어는 히라가나로 써도 됨), <b>빈칸 시험</b>(조사·문형·단어 4지선다, 숫자키 1~4), <b>섀도잉 녹음</b>(원음 → 내 목소리 번갈아 듣기, 마이크 필요, 녹음은 저장하지 않음).</li>
+      <li>문장마다 <b>✎ 수정란</b>에 GPT 발음·고친 해석·메모를 적어 둘 수 있습니다. 적은 문장은 <b>수정본</b> 탭에 모입니다.
+        집 PC 에서는 「수정본」 탭에서 <b>이 PC는 집 PC</b>를 켜면 <code>viewer\packs\notes.js</code> 파일에 저장되어, packs 폴더를 복사하면 사무실에서도 <b>집 수정</b>으로 보입니다.
+        사무실에서 적은 것은 <b>사무실 추가</b>로 그 PC 에만 저장됩니다.</li>
       <li><b>읽기 가리기(연습)</b>를 켜면 후리가나·병음을 가리고 스스로 읽어 본 뒤 확인할 수 있습니다.</li>
       <li>학습팩에는 문장마다 <b>해석</b>(집 PC의 AI가 만든 한국어 번역)이 들어 있습니다. <b>한국어 해석</b>을 끄면 흐리게 가려지고, 누르면 보입니다. AI 번역이라 고유명사·숫자가 틀릴 수 있습니다.</li>
       <li>음성 MP3가 들어 있는 학습팩은 이 PC에 음성이 없어도 <b>▶ 듣기</b>와 <b>▶ 전체 듣기</b>가 됩니다. <b>반복</b>을 2~3회로 하면 문장마다 되풀이해 따라 말하기(섀도잉) 연습을 할 수 있습니다. 속도는 <b>말하기 속도</b>로 조절합니다.</li>
@@ -150,6 +173,7 @@
 <div class="loading" id="loading" hidden><div class="box"><div class="spinner"></div><p id="loading-msg">불러오는 중…</p></div></div>
 
 <script src="packs/index.js" onerror="window.__LT_PACK_INDEX=[]"></script>
+<script src="packs/notes.js" onerror="window.__LT_NOTES={packs:{}}"></script>
 <script src="lib/lt-lib.js"></script>
 <script src="js/core.js"></script>
 <script src="js/grammar.js"></script>
@@ -159,6 +183,7 @@
 <script src="js/patterns.js"></script>
 <script src="js/srs.js"></script>
 <script src="js/practice.js"></script>
+<script src="js/notes.js"></script>
 <script src="js/ui.js"></script>
 </body>
 </html>
