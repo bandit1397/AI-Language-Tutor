@@ -191,6 +191,10 @@ def _finish(a, proj, ask: bool) -> bool:
     return bool(do_audio or do_ai)
 
 
+def _size(r: dict) -> str:
+    return f"{r['pages']}쪽" if r.get("pages") else "원문"
+
+
 def _run_audio(proj, rebuild: bool = True) -> None:
     from .tts import TTSError
 
@@ -207,7 +211,7 @@ def _run_audio(proj, rebuild: bool = True) -> None:
         print("모든 문장에 음성이 이미 있습니다.")
     if rebuild:
         r = proj.build_pack(progress=_progress)
-        print(f"\n학습팩(음성 포함): {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+        print(f"\n학습팩(음성 포함): {_size(r)} · {r['sentences']}문장 → {r['dir']}")
 
 
 def cmd_audio(a) -> None:
@@ -240,7 +244,7 @@ def _run_ai(proj) -> None:
     else:
         print("모든 문장에 AI 해석이 이미 있습니다.")
     r = proj.build_pack(progress=_progress)
-    print(f"\n학습팩(해석 포함): {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+    print(f"\n학습팩(해석 포함): {_size(r)} · {r['sentences']}문장 → {r['dir']}")
 
 
 def cmd_review(a) -> None:
@@ -252,7 +256,7 @@ def cmd_review(a) -> None:
 def cmd_pack(a) -> None:
     proj = _pick_project(a.id)
     r = proj.build_pack(progress=_progress)
-    print(f"\n학습팩: {r['pages']}쪽 · {r['sentences']}문장 → {r['dir']}")
+    print(f"\n학습팩: {_size(r)} · {r['sentences']}문장 → {r['dir']}")
 
 
 def cmd_ai(a) -> None:
