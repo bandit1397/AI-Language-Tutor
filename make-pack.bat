@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 > nul
-rem 휴대폰으로 찍은 교재 PDF(또는 사진 여러 장)를 이 파일 위에 끌어다 놓으세요.
+rem 휴대폰으로 찍은 교재 PDF(또는 사진 여러 장, .txt 원문)를 이 파일 위에 끌어다 놓으세요. 그냥 실행해 Enter 를 누르면 복사해 둔 원문을 씁니다.
 set PYTHONUTF8=1
 set "PY=D:\LanguageTutor\venv\Scripts\python.exe"
 if not exist "%PY%" (

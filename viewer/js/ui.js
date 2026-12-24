@@ -11,7 +11,7 @@
   };
 
   const settings = Object.assign(
-    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, ko: true, size: 24, rate: 0.9, packId: null },
+    { lang: "ja", view: "read", reading: true, practice: false, tone: true, structure: true, ko: true, size: 24, rate: 0.9, packId: null, origOpen: true },
     LT.store.get("settings", {})
   );
   const saveSettings = () => LT.store.set("settings", settings);
@@ -52,6 +52,7 @@
     $("#wrap-structure").hidden = settings.lang !== "ja";
     $("#input").setAttribute("lang", LANG_ATTR[settings.lang]);
     $("#pack-bar").hidden = !state.pack;
+    $("#btn-photos").hidden = !(state.pack && state.pack.pages.length);
     $("#input-panel").hidden = !!state.pack;
     updateVoice();
     updateCounts();
@@ -121,17 +122,18 @@
 
   // 전체 듣기: 고른 문장(없으면 처음)부터 차례로, 문장마다 반복 횟수만큼
   const playAll = { on: false };
-  function startPlayAll() {
+  function startPlayAll(from) {
     if (playAll.on) return stopPlayAll();
     playAll.on = true;
     $("#btn-play-all").textContent = "■ 멈추기";
     const reps = +$("#opt-repeat").value || 1;
-    let si = state.sel ? state.sel.s : 0, k = 0;
+    let si = typeof from === "number" ? from : state.sel ? state.sel.s : 0, k = 0;
     const step = () => {
       if (!playAll.on || si >= state.analyses.length) return stopPlayAll();
       const art = document.querySelector(`.sent[data-s="${si}"]`);
-      document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
+      document.querySelectorAll(".sent.playing, .os.playing").forEach((x) => x.classList.remove("playing"));
       art?.classList.add("playing");
+      document.querySelectorAll(`.os[data-s="${si}"]`).forEach((x) => x.classList.add("playing"));
       if (k === 0) art?.scrollIntoView({ block: "center", behavior: "smooth" });
       speakSentence(si, () => {
         art?.classList.remove("playing");
@@ -145,7 +147,7 @@
     playAll.on = false;
     stopAll();
     $("#btn-play-all").textContent = "▶ 전체 듣기";
-    document.querySelectorAll(".sent.playing").forEach((x) => x.classList.remove("playing"));
+    document.querySelectorAll(".sent.playing, .os.playing").forEach((x) => x.classList.remove("playing"));
   }
 
   function speak(text, onend) {
@@ -191,7 +193,7 @@
           <button class="pack-card" data-pack="${esc(p.id)}">
             <span class="lang-tag">${p.lang === "ja" ? "日本語" : "中文"}</span>
             <div class="t">${esc(p.title)}</div>
-            <div class="m">${p.pages}쪽 · ${p.sentences}문장 · ${esc((p.built || "").slice(0, 10))}</div>
+            <div class="m">${p.kind === "text" ? "원문" : p.pages + "쪽"} · ${p.sentences}문장 · ${esc((p.built || "").slice(0, 10))}</div>
           </button>`).join("")
       : `<p class="empty">학습팩이 없습니다. 집 PC에서 make-pack.bat 으로 만든 뒤 viewer 폴더를 통째로 복사해 오세요.</p>`;
   }
@@ -211,7 +213,7 @@
       settings.view = "read";
       saveSettings();
       $("#pack-title").textContent = pack.title;
-      $("#pack-info").textContent = `${pack.pages.length}쪽 · ${pack.sentences.length}문장`;
+      $("#pack-info").textContent = `${pack.kind === "text" ? "붙여 넣은 원문" : pack.pages.length + "쪽"} · ${pack.sentences.length}문장`;
       applySettings();
       await engine().load((m) => busy(m));
       busy("문장 분석 중…");
@@ -375,6 +377,52 @@
     if (ed && r.ok) setTimeout(() => { if (ed.isConnected) ed.hidden = true; }, 1500);
   }
 
+  // ---------------------------------------------------------------- 원문 상자 (위에 원문 전체, 아래에 한 문장씩)
+  function origHTML(from, to, label) {
+    const la = LANG_ATTR[settings.lang];
+    let html = "", para = null, open = false;
+    for (let si = from; si < to; si++) {
+      const a = state.analyses[si];
+      const text = a.tokens.map((t) => rubyHTML(t.ruby)).join("");
+      if (a.kind === "title") {
+        if (open) { html += "</p>"; open = false; }
+        html += `<p class="orig-title"><span class="os" data-s="${si}">${text}</span></p>`;
+        para = null;
+        continue;
+      }
+      if (!open || a.para !== para) { if (open) html += "</p>"; html += "<p>"; open = true; para = a.para; }
+      html += `<span class="os" data-s="${si}">${text}</span>`;
+    }
+    if (open) html += "</p>";
+    const hasAudio = state.analyses.slice(from, to).some((a) => a.audio) || !!LT.speech.voiceFor(settings.lang);
+    return `<section class="orig${settings.origOpen ? "" : " closed"}">
+      <div class="orig-head"><b>원문</b>${label ? ` <span class="hint">${esc(label)}</span>` : ""}
+        <span class="hint">문장을 누르면 아래의 그 문장으로 갑니다</span>
+        <span class="orig-btns">
+          <button class="orig-play" data-s="${from}" ${hasAudio ? "" : "disabled"} title="여기서부터 차례로 듣기">▶ 이어 듣기</button>
+          <button class="orig-toggle">${settings.origOpen ? "접기" : "펼치기"}</button>
+        </span></div>
+      <div class="orig-body" lang="${la}">${html}</div>
+    </section>`;
+  }
+  // 쪽마다(사진 학습팩) 또는 한 번(원문 학습팩·붙여 넣은 본문) 원문 상자를 넣을 위치
+  function origRanges() {
+    const n = state.analyses.length;
+    const pack = state.pack;
+    if (!pack || !pack.pages.length) return [[0, n]];
+    const out = [];
+    let start = 0;
+    for (let i = 1; i <= n; i++) if (i === n || state.analyses[i].page !== state.analyses[start].page) { out.push([start, i]); start = i; }
+    return out;
+  }
+  function gotoSent(si) {
+    const art = document.querySelector(`.sent[data-s="${si}"]`);
+    if (!art) return;
+    art.scrollIntoView({ block: "center", behavior: "smooth" });
+    art.classList.add("flash");
+    setTimeout(() => art.classList.remove("flash"), 1600);
+  }
+
   function renderSentences() {
     const box = $("#sentences");
     if (!state.analyses.length) {
@@ -383,13 +431,19 @@
     }
     const hasVoice = !!LT.speech.voiceFor(settings.lang);
     const pack = state.pack;
+    const ranges = new Map(origRanges().map(([f, t]) => [f, t]));
+    const byPage = pack && pack.pages.length;
     box.innerHTML = state.analyses.map((a, si) => {
       const prev = state.analyses[si - 1];
       let head = "";
-      if (pack && (!prev || prev.page !== a.page)) {
+      if (byPage && (!prev || prev.page !== a.page)) {
         const pg = pack.pages.find((p) => p.n === a.page);
         head = `<div class="page-head">${a.page}쪽 ${pg ? `<button data-photo="${a.page}">원본 사진</button>` : ""}</div>
           ${pg ? `<figure class="page-photo" id="photo-${a.page}" hidden><img data-src="packs/${esc(pack.id)}/${esc(pg.img)}" alt="${a.page}쪽 원본"></figure>` : ""}`;
+      }
+      if (ranges.has(si) && state.analyses.length > 1) {
+        head += origHTML(si, ranges.get(si), byPage ? `${a.page}쪽` : "");
+        if (!byPage) head += `<div class="page-head">한 문장씩</div>`;
       }
       const cont = pack && prev && prev.para === a.para && !head ? " para-cont" : "";
       const title = a.kind === "title" ? " title-sent" : "";
@@ -823,6 +877,19 @@
         speakSentence(+play.dataset.s, () => art.classList.remove("playing"));
         return;
       }
+      const os = e.target.closest(".os[data-s]");
+      if (os) return gotoSent(+os.dataset.s);
+      const op = e.target.closest(".orig-play");
+      if (op) { stopPlayAll(); return startPlayAll(+op.dataset.s); }
+      if (e.target.closest(".orig-toggle")) {
+        settings.origOpen = !settings.origOpen;
+        saveSettings();
+        document.querySelectorAll(".orig").forEach((o) => {
+          o.classList.toggle("closed", !settings.origOpen);
+          o.querySelector(".orig-toggle").textContent = settings.origOpen ? "접기" : "펼치기";
+        });
+        return;
+      }
       const nbt = e.target.closest(".btn-note");
       if (nbt) {
         const ed = nbt.closest(".sent").querySelector(".ln-edit");
@@ -849,7 +916,7 @@
     });
     $("#library").addEventListener("click", (e) => { const c = e.target.closest("[data-pack]"); if (c) openPack(c.dataset.pack); });
     $("#btn-close-pack").addEventListener("click", () => { stopPlayAll(); closePack(); });
-    $("#btn-play-all").addEventListener("click", startPlayAll);
+    $("#btn-play-all").addEventListener("click", () => startPlayAll());
     $("#btn-photos").addEventListener("click", (e) => {
       const open = e.target.dataset.open !== "1";
       e.target.dataset.open = open ? "1" : "0";

@@ -69,6 +69,27 @@ class Project:
         })
         return cls(pid)
 
+    @classmethod
+    def create_text(cls, text: str, lang: str, title: str) -> "Project":
+        """복사해 붙여 넣은 원문(또는 .txt)으로 작업을 만든다. 사진·OCR 없이 한 '쪽'으로 다룬다."""
+        rows = text_rows(text)
+        if not rows:
+            raise ValueError("원문에 글자가 없습니다.")
+        base = datetime.now().strftime("%Y%m%d-%H%M%S")
+        pid, k = f"{base}-{lang}", 2
+        while (WORK / pid).exists():
+            pid, k = f"{base}{k}-{lang}", k + 1
+        d = WORK / pid
+        (d / "pages").mkdir(parents=True)
+        (d / "layout").mkdir()
+        (d / "source.txt").write_text(text, encoding="utf-8")
+        _write(d / "layout" / "p001.json", {"page": 1, "w": 1, "h": 1, "rows": rows, "reviewed": False, "source": "text"})
+        _write(d / "meta.json", {
+            "id": pid, "title": title, "lang": lang, "created": datetime.now().isoformat(timespec="seconds"),
+            "sources": ["(붙여 넣은 원문)"], "pages": 1, "text_layer_pages": [], "kind": "text",
+        })
+        return cls(pid)
+
     @staticmethod
     def list_all() -> list[dict]:
         if not WORK.exists():
@@ -256,6 +277,8 @@ class Project:
         dest.mkdir(parents=True)
         pages = []
         for n in range(1, meta["pages"] + 1):
+            if not self.page_image(n).exists():  # 붙여 넣은 원문: 사진 없음
+                continue
             progress(f"원본 사진 넣는 중 {n}/{meta['pages']}")
             w, h = resize_for_pack(self.page_image(n), dest / f"p{n:03d}.jpg", PACK_LONG_SIDE)
             pages.append({"n": n, "img": f"p{n:03d}.jpg", "w": w, "h": h})
@@ -297,7 +320,7 @@ class Project:
                 s["audio"] = f"a/{s['id']}.mp3"
                 audio_n += 1
         pack = {
-            "format": PACK_FORMAT, "id": self.id, "title": meta["title"], "lang": meta["lang"],
+            "format": PACK_FORMAT, "id": self.id, "title": meta["title"], "lang": meta["lang"], "kind": meta.get("kind", "photo"),
             "created": meta["created"], "built": datetime.now().isoformat(timespec="seconds"),
             "pages": pages, "sentences": sentences,
             "audio_credit": voice[2] if audio_n else "",
@@ -310,6 +333,27 @@ class Project:
         return {"id": self.id, "dir": str(dest), "pages": len(pages), "sentences": len(sentences)}
 
 
+def text_rows(text: str) -> list[dict]:
+    """붙여 넣은 원문 → 검수 화면과 같은 줄 목록.
+    빈 줄·들여쓰기(　)·짧게 끝난 줄 뒤에서 문단을 나누고, 문장 중간에서 바뀐 줄은 이어 붙인다 (continues)."""
+    lines = [ln.rstrip() for ln in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    width = max((len(ln.strip()) for ln in lines), default=0)
+    rows, blank = [], True
+    for ln in lines:
+        t = ln.strip(" \t\u3000")
+        if not t:
+            blank = True
+            continue
+        indent = ln[:1] in ("\u3000", " ", "\t")
+        prev = rows[-1]["text"] if rows else ""
+        short = rows and _ends_sentence(prev) and len(prev) < 0.8 * width
+        br = blank or indent or bool(short)
+        rows.append({"id": f"r{len(rows) + 1:03d}", "kind": "text", "keep": True, "br": bool(br), "text": t,
+                     "ocr": t, "score": 1.0, "boxes": []})
+        blank = False
+    return rows
+
+
 def write_pack_index() -> list[dict]:
     PACKS.mkdir(parents=True, exist_ok=True)
     items = []
@@ -318,7 +362,7 @@ def write_pack_index() -> list[dict]:
         if d.is_dir() and pj.exists():
             p = _read(pj)
             items.append({"id": p["id"], "title": p["title"], "lang": p["lang"], "built": p["built"],
-                          "pages": len(p["pages"]), "sentences": len(p["sentences"])})
+                          "pages": len(p["pages"]), "sentences": len(p["sentences"]), "kind": p.get("kind", "photo")})
     (PACKS / "index.js").write_text("window.__LT_PACK_INDEX=" + json.dumps(items, ensure_ascii=False) + ";\n", encoding="utf-8")
     notes = PACKS / "notes.js"  # 학습자 수정란 (학습 화면이 직접 쓴다) — 없을 때만 빈 파일을 만들고, 있으면 절대 건드리지 않는다
     if not notes.exists():

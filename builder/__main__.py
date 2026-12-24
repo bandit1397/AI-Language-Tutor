@@ -60,14 +60,62 @@ def _pick_project(pid: str | None):
     return Project(items[int(v) - 1]["id"])
 
 
+def _guess_lang(text: str) -> str | None:
+    if re.search(r"[\u3040-\u30ff]", text):  # 히라가나·가타카나
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    return None
+
+
+def _read_text_file(f: Path) -> str:
+    raw = f.read_bytes()
+    for enc in ("utf-8-sig", "utf-16", "cp932", "gb18030", "cp949"):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def _new_from_text(a, text: str) -> None:
+    """붙여 넣은 원문(또는 .txt) → 검수 없이 문장 나누기 → 음성·AI → 학습팩"""
+    from .project import Project
+
+    text = text.strip("\ufeff")
+    if not text.strip():
+        sys.exit("원문이 비어 있습니다. 원문을 복사한 뒤 다시 실행하세요.")
+    lang = a.lang or _guess_lang(text)
+    if lang:
+        print(f"언어: {LANG_NAMES.get(lang)} (자동 판별)")
+    else:
+        lang = _ask_lang()
+    first = re.sub(r"\s+", "", text)[:18]
+    title = a.title or _ask(f"제목 (Enter = {first}…): ", first)
+    proj = Project.create_text(text, lang, title)
+    ss = proj.sentences()
+    print(f"\n원문 {len(text.strip())}자 → {len(ss)}문장 · 작업 ID {proj.id}")
+    for s in ss[:3]:
+        print(f"  {s['text'][:60]}")
+    if len(ss) > 3:
+        print(f"  … (모두 {len(ss)}문장. 고치려면 open-review.bat)")
+    _after_text(a, proj)
+
+
 def cmd_new(a) -> None:
     from .project import Project
     from .review_server import serve
 
     files = [Path(f.strip('"')) for f in a.files]
     if not files:
-        f = _ask("PDF 또는 사진 파일 경로를 넣으세요: ").strip('"')
-        files = [Path(f)] if f else []
+        f = _ask("PDF·사진 파일 경로를 넣으세요 (Enter = 복사해 둔 원문 사용): ").strip('"')
+        if not f:
+            return _new_from_text(a, _clipboard())
+        if not Path(f).exists() and _guess_lang(f):  # 원문 한 줄을 바로 붙여 넣은 경우
+            return _new_from_text(a, f)
+        files = [Path(f)]
+    if len(files) == 1 and files[0].suffix.lower() in (".txt", ".text") and files[0].exists():
+        return _new_from_text(a, _read_text_file(files[0]))
     missing = [f for f in files if not f.exists()]
     if not files or missing:
         sys.exit(f"파일을 찾을 수 없습니다: {', '.join(map(str, missing)) or '(없음)'}")
@@ -83,7 +131,20 @@ def cmd_new(a) -> None:
     print(f"\n완료: {proj.meta['pages']}쪽, {time.time() - t0:.0f}초 · 작업 ID {proj.id}")
     if not a.no_review:
         serve(proj)
-    ask = not a.no_review
+    _finish(a, proj, ask=not a.no_review)
+
+
+def _after_text(a, proj) -> None:
+    from .config import PACKS
+
+    _finish(a, proj, ask=True)
+    if not (PACKS / proj.id / "pack.json").exists():  # 음성·AI 를 건너뛰었거나 실패했으면 여기서 만든다
+        r = proj.build_pack(progress=_progress)
+        print(f"\n학습팩: {r['sentences']}문장 → {r['dir']}")
+
+
+def _finish(a, proj, ask: bool) -> bool:
+    """음성·AI 를 묻고 만든다. 학습팩을 새로 만들었으면 True"""
     na = 0 if a.no_audio else proj.audio_missing()
     do_audio = na and (a.audio or (ask and _ask(
         f"\n음성 MP3를 만들까요? {na}문장, 약 {max(1, round(na * 5 / 60))}분 (Y/n): ", "y").lower().startswith("y")))
@@ -98,6 +159,7 @@ def cmd_new(a) -> None:
         _run_audio(proj, rebuild=not do_ai)
     if do_ai:
         _run_ai(proj)
+    return bool(do_audio or do_ai)
 
 
 def _run_audio(proj, rebuild: bool = True) -> None:
@@ -180,7 +242,8 @@ def _clipboard() -> str:
     import subprocess
 
     try:
-        r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"],
+        r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                            "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-Clipboard -Raw"],
                            capture_output=True, text=True, encoding="utf-8", timeout=15)
         return r.stdout or ""
     except Exception:  # noqa: BLE001
