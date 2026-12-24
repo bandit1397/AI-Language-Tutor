@@ -78,6 +78,35 @@ def _read_text_file(f: Path) -> str:
     return raw.decode("utf-8", "replace")
 
 
+def _drain_lines(wait: float = 0.6) -> list[str]:
+    """창에 여러 줄을 붙여 넣으면 input() 은 첫 줄만 읽는다 → 아직 남아 있는 줄을 모두 읽어 온다."""
+    if os.name != "nt" or not sys.stdin.isatty():
+        return []
+    import msvcrt
+
+    lines = []
+    while True:
+        t0 = time.time()
+        while not msvcrt.kbhit() and time.time() - t0 < wait:
+            time.sleep(0.02)
+        if not msvcrt.kbhit():
+            return lines
+        try:
+            lines.append(input())
+        except EOFError:
+            return lines
+
+
+def _pasted_text(first: str) -> str:
+    """경로 칸에 원문을 직접 붙여 넣은 경우: 남은 줄까지 합치고, 복사해 둔 원문이 더 완전하면 그것을 쓴다."""
+    text = "\n".join([first] + _drain_lines())
+    clip = _clipboard().replace("\r\n", "\n")
+    squash = lambda x: re.sub(r"\s+", "", x)  # noqa: E731
+    if clip and squash(text) and squash(text) in squash(clip) and len(squash(clip)) > len(squash(text)):
+        return clip
+    return text
+
+
 def _new_from_text(a, text: str) -> None:
     """붙여 넣은 원문(또는 .txt) → 검수 없이 문장 나누기 → 음성·AI → 학습팩"""
     from .project import Project
@@ -111,8 +140,8 @@ def cmd_new(a) -> None:
         f = _ask("PDF·사진 파일 경로를 넣으세요 (Enter = 복사해 둔 원문 사용): ").strip('"')
         if not f:
             return _new_from_text(a, _clipboard())
-        if not Path(f).exists() and _guess_lang(f):  # 원문 한 줄을 바로 붙여 넣은 경우
-            return _new_from_text(a, f)
+        if not Path(f).exists() and _guess_lang(f):  # 원문을 이 칸에 바로 붙여 넣은 경우 (여러 줄)
+            return _new_from_text(a, _pasted_text(f))
         files = [Path(f)]
     if len(files) == 1 and files[0].suffix.lower() in (".txt", ".text") and files[0].exists():
         return _new_from_text(a, _read_text_file(files[0]))
