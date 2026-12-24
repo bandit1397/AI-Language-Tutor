@@ -182,5 +182,24 @@
     return n;
   }
 
-  LT.notes = { home, all, forPack, resolve, save, writeFile, download, canWrite, pending, similar };
+  // ---------------------------------------------------------------- 학습팩 지우기 (집 PC: packs 폴더에서 직접)
+  async function removePack(id) {
+    if (!canWrite()) return { ok: false, msg: "이 브라우저는 폴더를 고칠 수 없습니다. 집 PC 의 delete-pack.bat 을 쓰세요." };
+    try {
+      const dir = await packsDir(false);
+      await dir.removeEntry(id, { recursive: true }).catch((e) => { if (e.name !== "NotFoundError") throw e; });
+      const list = (window.__LT_PACK_INDEX || []).filter((p) => p.id !== id);
+      const fh = await dir.getFileHandle("index.js", { create: true });
+      const w = await fh.createWritable();
+      await w.write("window.__LT_PACK_INDEX=" + JSON.stringify(list) + ";\n");
+      await w.close();
+      window.__LT_PACK_INDEX = list;
+      return { ok: true, msg: "학습팩을 지웠습니다. (작업 자료는 D:\\LanguageTutor\\work 에 남아 있어 다시 만들 수 있습니다)" };
+    } catch (e) {
+      if (e && e.name === "AbortError") return { ok: false, msg: "폴더를 고르지 않아 지우지 않았습니다." };
+      return { ok: false, msg: `지우지 못했습니다: ${e.message || e}` };
+    }
+  }
+
+  LT.notes = { home, all, forPack, resolve, save, writeFile, download, canWrite, pending, similar, removePack };
 })(window.LT);

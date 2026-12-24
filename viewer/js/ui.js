@@ -186,16 +186,54 @@
   }
 
   // ---------------------------------------------------------------- 학습팩
-  function renderLibrary() {
-    const list = packIndex();
-    $("#library").innerHTML = list.length
-      ? list.slice().sort((a, b) => (b.built || "").localeCompare(a.built || "")).map((p) => `
-          <button class="pack-card" data-pack="${esc(p.id)}">
+  // 사무실 PC: 파일은 지우지 않고 이 PC 목록에서만 숨긴다
+  const hiddenPacks = () => LT.store.get("hiddenPacks", []);
+  let showHidden = false;
+  function renderLibrary(msg) {
+    const all = packIndex();
+    const home = LT.notes.home.on;
+    const hid = new Set(hiddenPacks());
+    const list = all.filter((p) => showHidden || !hid.has(p.id));
+    const nHidden = all.filter((p) => hid.has(p.id)).length;
+    const cards = list.slice().sort((a, b) => (b.built || "").localeCompare(a.built || "")).map((p) => `
+          <div class="pack-card${hid.has(p.id) ? " is-hidden" : ""}" data-pack="${esc(p.id)}" role="button" tabindex="0">
             <span class="lang-tag">${p.lang === "ja" ? "日本語" : "中文"}</span>
             <div class="t">${esc(p.title)}</div>
             <div class="m">${p.kind === "text" ? "원문" : p.pages + "쪽"} · ${p.sentences}문장 · ${esc((p.built || "").slice(0, 10))}</div>
-          </button>`).join("")
-      : `<p class="empty">학습팩이 없습니다. 집 PC에서 make-pack.bat 으로 만든 뒤 viewer 폴더를 통째로 복사해 오세요.</p>`;
+            <div class="pc-tools">
+              ${hid.has(p.id) ? `<button class="pc-unhide">다시 보이기</button>`
+                : home ? `<button class="pc-del" title="이 학습팩을 packs 폴더에서 지웁니다">🗑 삭제</button>`
+                : `<button class="pc-hide" title="파일은 그대로 두고 이 PC 목록에서만 숨깁니다">숨기기</button>`}
+              <span class="pc-confirm" hidden>정말 지울까요? <button class="primary pc-del-yes">지우기</button> <button class="pc-del-no">취소</button></span>
+            </div>
+          </div>`).join("");
+    $("#library").innerHTML = (msg ? `<p class="lib-msg">${esc(msg)}</p>` : "") + (all.length
+      ? cards + (nHidden ? `<p class="hint lib-hidden">숨긴 학습팩 ${nHidden}개 · <button class="link pc-show-hidden">${showHidden ? "숨긴 것 감추기" : "보이기"}</button></p>` : "")
+      : `<p class="empty">학습팩이 없습니다. 집 PC에서 make-pack.bat 으로 만든 뒤 viewer 폴더를 통째로 복사해 오세요.</p>`);
+  }
+  async function libraryClick(e) {
+    const card = e.target.closest("[data-pack]");
+    if (e.target.closest(".pc-show-hidden")) { showHidden = !showHidden; return renderLibrary(); }
+    if (!card) return;
+    const id = card.dataset.pack;
+    if (e.target.closest(".pc-del")) { card.querySelector(".pc-confirm").hidden = false; e.target.closest(".pc-del").hidden = true; return; }
+    if (e.target.closest(".pc-del-no")) return renderLibrary();
+    if (e.target.closest(".pc-del-yes")) {
+      const r = await LT.notes.removePack(id);
+      if (r.ok && state.pack && state.pack.id === id) closePack(false);
+      if (r.ok && settings.packId === id) { settings.packId = null; saveSettings(); }
+      return renderLibrary(r.msg);
+    }
+    if (e.target.closest(".pc-hide")) {
+      LT.store.set("hiddenPacks", [...new Set([...hiddenPacks(), id])]);
+      return renderLibrary("이 PC 목록에서 숨겼습니다. (파일은 그대로이고, 아래 ‘보이기’로 되돌릴 수 있습니다)");
+    }
+    if (e.target.closest(".pc-unhide")) {
+      LT.store.set("hiddenPacks", hiddenPacks().filter((x) => x !== id));
+      return renderLibrary();
+    }
+    if (e.target.closest(".pc-tools")) return;
+    openPack(id);
   }
 
   async function openPack(id) {
@@ -914,7 +952,8 @@
       const ph = e.target.closest("[data-photo]");
       if (ph) togglePhoto(ph.dataset.photo);
     });
-    $("#library").addEventListener("click", (e) => { const c = e.target.closest("[data-pack]"); if (c) openPack(c.dataset.pack); });
+    $("#library").addEventListener("click", libraryClick);
+    $("#library").addEventListener("keydown", (e) => { if ((e.key === "Enter" || e.key === " ") && e.target.matches(".pack-card")) { e.preventDefault(); openPack(e.target.dataset.pack); } });
     $("#btn-close-pack").addEventListener("click", () => { stopPlayAll(); closePack(); });
     $("#btn-play-all").addEventListener("click", () => startPlayAll());
     $("#btn-photos").addEventListener("click", (e) => {

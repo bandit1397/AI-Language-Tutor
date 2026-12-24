@@ -262,3 +262,12 @@ button.link { border: none; background: none; color: #3b6fd8; padding: 0 4px; fo
 .orig rt { font-size: 50%; color: var(--muted); }
 .practice .orig rt { visibility: hidden; }
 .practice .orig .os:hover rt { visibility: visible; }
+
+/* 학습팩 지우기·숨기기 */
+.pack-card { position: relative; }
+.pc-tools { margin-top: 8px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 12.5px; }
+.pc-tools button { padding: 1px 8px; font-size: 12.5px; }
+.pc-del { color: #b3261e; }
+.pack-card.is-hidden { opacity: .55; }
+.lib-msg { grid-column: 1 / -1; margin: 0 0 6px; padding: 6px 10px; background: #eef7f1; border: 1px solid #b9dcc5; border-radius: 8px; font-size: 13px; }
+.lib-hidden { grid-column: 1 / -1; }

@@ -331,17 +331,56 @@ def cmd_list(a) -> None:
 
 
 def cmd_delete_pack(a) -> None:
+    """학습팩 지우기. ID 없이 실행하면 목록에서 번호로 고른다 (delete-pack.bat)."""
+    import json
     import shutil
 
     from .config import PACKS
     from .project import write_pack_index
 
-    d = PACKS / a.id
-    if not (d / "pack.json").exists():
-        sys.exit(f"학습팩이 없습니다: {a.id}")
-    shutil.rmtree(d)
+    ids = list(a.id or [])
+    if not ids:
+        packs = sorted((json.loads((d / "pack.json").read_text(encoding="utf-8")) for d in PACKS.iterdir()
+                        if (d / "pack.json").exists()), key=lambda p: p.get("built", ""), reverse=True) if PACKS.exists() else []
+        if not packs:
+            print("지울 학습팩이 없습니다.")
+            return
+        print("학습팩 목록 (최근 것부터):")
+        for i, p in enumerate(packs, 1):
+            size = "원문" if p.get("kind") == "text" else f"{len(p['pages'])}쪽"
+            print(f"  {i:2}) {p['title'][:40]}  [{LANG_NAMES.get(p['lang'])}, {size}, {len(p['sentences'])}문장]  {p['id']}")
+        v = _ask("지울 번호 (여러 개는 1,3 처럼 · Enter = 취소): ")
+        try:
+            ids = [packs[int(x) - 1]["id"] for x in re.split(r"[,\s]+", v) if x]
+        except (ValueError, IndexError):
+            sys.exit("번호가 잘못되었습니다. 지우지 않았습니다.")
+        if not ids:
+            print("취소했습니다.")
+            return
+        names = {p["id"]: p["title"] for p in packs}
+        print("\n지울 학습팩:")
+        for pid in ids:
+            print(f"  - {names[pid][:40]}  {pid}")
+        if not _ask("정말 지울까요? (y/N): ", "n").lower().startswith("y"):
+            print("취소했습니다.")
+            return
+        a.work = _ask("작업 자료(원본 사진·인식 결과·해석, D:\\LanguageTutor\\work)도 지울까요? 지우면 다시 만들 수 없습니다 (y/N): ",
+                      "n").lower().startswith("y")
+    for pid in ids:
+        d = PACKS / pid
+        if (d / "pack.json").exists():
+            shutil.rmtree(d)
+            print(f"학습팩을 지웠습니다: {pid}")
+        else:
+            print(f"학습팩이 없습니다: {pid}")
+        w = WORK / pid
+        if a.work and (w / "meta.json").exists():
+            shutil.rmtree(w)
+            print(f"  작업 자료도 지웠습니다: {w}")
+        elif w.exists():
+            print("  (작업 자료는 남아 있어 open-review.bat → [학습팩 만들기] 로 다시 만들 수 있습니다)")
     write_pack_index()
-    print(f"학습팩을 지웠습니다: {a.id} (작업 폴더는 남아 있어 다시 만들 수 있습니다)")
+    print("\n사무실 PC 에는 packs 폴더를 다시 복사하면 목록에서 빠집니다.")
 
 
 def cmd_sample(a) -> None:
@@ -388,8 +427,9 @@ def main(argv=None) -> None:
     p.add_argument("--ocr", action="store_true", help="PDF 글자 대신 OCR 사용")
     p.set_defaults(fn=cmd_ocr)
     sub.add_parser("list", help="작업 목록").set_defaults(fn=cmd_list)
-    p = sub.add_parser("delete-pack", help="viewer/packs 에서 학습팩 지우기")
-    p.add_argument("id")
+    p = sub.add_parser("delete-pack", help="viewer/packs 에서 학습팩 지우기 (ID 없으면 목록에서 고르기)")
+    p.add_argument("id", nargs="*")
+    p.add_argument("--work", action="store_true", help="작업 자료(D:\\LanguageTutor\\work)도 지우기")
     p.set_defaults(fn=cmd_delete_pack)
     sub.add_parser("sample", help="시험용 PDF 만들기").set_defaults(fn=cmd_sample)
     a = ap.parse_args(argv)
